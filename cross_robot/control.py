@@ -92,6 +92,11 @@ def execute(run, stage, reason, target=None, verdict=None):
             elif op == 'finish': result = api.finish()
             else: raise ValueError('Unknown recipe command')
             decision['executed'].append({'command': c, 'result': result})
+            if op in {'pose','close'}:
+                # Preserve intermediate contact evidence without changing the
+                # fixed recipe or using object truth to choose a new action.
+                diagnostic_observation=api.call('observe',views=['top','main'],geometry=True)
+                decision['executed'][-1]['after_action_observation']=diagnostic_observation['measurement_id']
     except Exception as exc:
         decision['execution_error'] = str(exc); state['phase'] = 'stopped'
         write_json(run/'controller_error.json', {'error': str(exc), 'measurement_id': mid})

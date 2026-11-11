@@ -101,6 +101,10 @@ def run(args):
             result['original_evaluator_success'] = result['success']
             if (folder/'controller_error.json').exists():
                 result.update(success=False, reason='controller_execution_error')
+            if args.task==TASKS[0] and args.kind=='task':
+                from cross_robot.verification import verify_grasp
+                state=json.loads((folder/'controller_state.json').read_text()) if (folder/'controller_state.json').exists() else {}
+                result=verify_grasp(result,state)
             if args.task == TASKS[1] and args.kind == 'task':
                 proof = folder/'visual_placement.json'
                 verified = json.loads(proof.read_text()).get('verdict') if proof.exists() else 'missing'
