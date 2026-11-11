@@ -1,0 +1,151 @@
+{
+  "seed_original_tasks": 2026110603,
+  "seed_close_task": 2026110604,
+  "within_task_minimum_separation_m": 0.025,
+  "placements": [
+    {
+      "task": "pick_up_the_tube",
+      "id": "dev_00",
+      "split": "dev",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.2337404797252897,
+          -0.10184242713107797,
+          0.0
+        ]
+      }
+    },
+    {
+      "task": "pick_up_the_tube",
+      "id": "test_00",
+      "split": "test",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.12911902113163812,
+          0.006913570738955044,
+          0.0
+        ]
+      }
+    },
+    {
+      "task": "pick_up_the_tube",
+      "id": "test_01",
+      "split": "test",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.07147790234037299,
+          -0.04400395579066904,
+          0.0
+        ]
+      }
+    },
+    {
+      "task": "pick_up_the_tube",
+      "id": "test_02",
+      "split": "test",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.21272541131676626,
+          0.07767485091998219,
+          0.0
+        ]
+      }
+    },
+    {
+      "task": "pick_up_the_pipette",
+      "id": "dev_00",
+      "split": "dev",
+      "group_offsets": {
+        "pipette_and_stand": [
+          -0.02284218628814333,
+          -0.016253971889955143,
+          0.0
+        ]
+      }
+    },
+    {
+      "task": "pick_up_the_pipette",
+      "id": "test_00",
+      "split": "test",
+      "group_offsets": {
+        "pipette_and_stand": [
+          -0.09511237440691575,
+          0.1422161429380615,
+          0.0
+        ]
+      }
+    },
+    {
+      "task": "pick_up_the_pipette",
+      "id": "test_01",
+      "split": "test",
+      "group_offsets": {
+        "pipette_and_stand": [
+          -0.07845980422379245,
+          -0.06549066944411788,
+          0.0
+        ]
+      }
+    },
+    {
+      "task": "pick_up_the_pipette",
+      "id": "test_02",
+      "split": "test",
+      "group_offsets": {
+        "pipette_and_stand": [
+          -0.07192106735479742,
+          0.0799477071141424,
+          0.0
+        ]
+      }
+    },
+    {
+      "task": "close_the_centrifuge_lid",
+      "id": "dev_00",
+      "split": "dev",
+      "group_offsets": {
+        "centrifuge": [
+          -0.05196914906080982,
+          0.012850446815900057,
+          0.0
+        ]
+      }
+    },
+    {
+      "task": "close_the_centrifuge_lid",
+      "id": "test_00",
+      "split": "test",
+      "group_offsets": {
+        "centrifuge": [
+          -0.059641401965105006,
+          0.11989531129696787,
+          0.0
+        ]
+      }
+    },
+    {
+      "task": "close_the_centrifuge_lid",
+      "id": "test_01",
+      "split": "test",
+      "group_offsets": {
+        "centrifuge": [
+          -0.10835013454600986,
+          -0.08751060689754311,
+          0.0
+        ]
+      }
+    },
+    {
+      "task": "close_the_centrifuge_lid",
+      "id": "test_02",
+      "split": "test",
+      "group_offsets": {
+        "centrifuge": [
+          -0.2487880081848883,
+          0.03194836587608407,
+          0.0
+        ]
+      }
+    }
+  ]
+}

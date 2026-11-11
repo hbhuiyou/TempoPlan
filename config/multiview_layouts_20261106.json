@@ -1,0 +1,295 @@
+{
+  "seed": 20261106,
+  "task": "pick_up_the_tube",
+  "minimum_separation_from_old_and_each_other_m": 0.01,
+  "placements": [
+    {
+      "id": "dev_00",
+      "split": "dev",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.27846927771876945,
+          0.03653207956965837,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "dev_01",
+      "split": "dev",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.23841787960851077,
+          0.030924924734234194,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "dev_02",
+      "split": "dev",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.1067881340534925,
+          0.013929942231133835,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "dev_03",
+      "split": "dev",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.27712297884527465,
+          0.06257354833972559,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "test_00",
+      "split": "test",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.150490903248703,
+          0.03776807836101717,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "test_01",
+      "split": "test",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.16847164726612815,
+          -0.034378700611737825,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "test_02",
+      "split": "test",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.29553137443148336,
+          0.01612139539385732,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "test_03",
+      "split": "test",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.10150365917790544,
+          0.05670222364897304,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "test_04",
+      "split": "test",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.2200372622500008,
+          0.024156034701476647,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "test_05",
+      "split": "test",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.06571603567302675,
+          0.04131395036451052,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "test_06",
+      "split": "test",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.21604873728270113,
+          0.07871002091168874,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "test_07",
+      "split": "test",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.22207563561517957,
+          -0.13395399789427753,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "test_08",
+      "split": "test",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.2666771446134439,
+          -0.040058504328991204,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "test_09",
+      "split": "test",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.11736674695003163,
+          0.05283264423803527,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "test_10",
+      "split": "test",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.09135789730657032,
+          -0.12278789501334911,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "test_11",
+      "split": "test",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.28359919937692,
+          -0.044837043044461025,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "test_12",
+      "split": "test",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.1682369036839104,
+          0.043426692704103126,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "test_13",
+      "split": "test",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.2693240942814073,
+          0.08623806664515818,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "test_14",
+      "split": "test",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.2690647350659272,
+          -0.10903516821010516,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "test_15",
+      "split": "test",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.0781548809840383,
+          0.018935423762194703,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "test_16",
+      "split": "test",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.2568393941308888,
+          0.13041669073060078,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "test_17",
+      "split": "test",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.278656262159386,
+          -0.1267662506077916,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "test_18",
+      "split": "test",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.05000469501931762,
+          -0.03692319823559545,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "test_19",
+      "split": "test",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.1420677397022035,
+          0.04980313134791525,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "regression_test_00",
+      "split": "regression",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.28674798720725914,
+          -0.08096928963910836,
+          0.0
+        ]
+      },
+      "historical_id": "test_00"
+    },
+    {
+      "id": "regression_test_08",
+      "split": "regression",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.29436691687140665,
+          -0.003876276343129925,
+          0.0
+        ]
+      },
+      "historical_id": "test_08"
+    }
+  ]
+}

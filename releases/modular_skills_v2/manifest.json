@@ -1,0 +1,23 @@
+{
+  "files": {
+    "modular/__init__.py": "0659a93ef024271eecf0460dfb5da684b0caca3b80833ae4dd1de62c40be064d",
+    "modular/bridge.py": "ff4fed6ed34cc287cb3d3ff0ce891430e7f0b2e9b909496823d28f8baca37503",
+    "modular/metrics.py": "adc3d616745701bbf06e0e4fed3a2da352afcce2dac69b76f5adfcaee651f81f",
+    "modular/impedance.py": "6718b0ff5ae5ce7a27271950d4db32210d4e4fb37c58d4428d33d5ae0a6532a9",
+    "modular/trajectory.py": "4342f20bafba85549e371c886d0f91471784d647bf2d645cd412f99420622f52",
+    "modular/programs.py": "9a3701bf502dc4bf410ca3c5f0f816f08d0cf9d40e4d70646694a0dab0d237b0",
+    "modular/skills.py": "3a0a87b060b88195a294dd8bf9956d4d2cbdb9385ff781d954f0a47dc66bed98",
+    "modular/perception.py": "d5f818a99e9aff908dc79639d56342197aae3e1c24033c41046f68242f0a1d26",
+    "modular/control.py": "e4f045c87f0f49e4f9af9215f657af874e4c0e10e78232dc488545347533fcbf",
+    "modular/run.py": "e60b5d8adb599582785725c351c88476e6ddd1872012be62df0704cde882ff51",
+    "ablation/bridge.py": "82b0386cea3ce024653d95f8e43f9897379b0931aea03cfb50d799d82f00d471",
+    "ablation/io.py": "ac3f8cb3abcd6d1c9e35270ac6373fa58455eabafa051a0653b39b29e52aaa1a",
+    "cap/client.py": "fca93274c12d7e63ef941a63e331c565b492e7e006be206d93dd08b43785e25f",
+    "cap/geometry.py": "9f583d0378cbc75bb7699147820d093be52e304a095a45644b0f503d9c8682a6",
+    "cap/equipment.py": "e839f602be219433c8c0115c0aba3b286dda6f51a8db4f25eda338d4c67df983"
+  },
+  "layouts_sha256": "1145ea0c5c81b090d64cd0fda52940c40c5c806a9f6bf2934307bf767a1ecf1e",
+  "scope": "reusable low-level modules; planner adapts task compositions using image observations",
+  "training": false,
+  "model": "current Codex session, exact deployment ID unavailable"
+}

@@ -1,0 +1,149 @@
+{
+  "seed": 20261105,
+  "task": "pick_up_the_tube",
+  "placements": [
+    {
+      "id": "dev_00",
+      "split": "dev",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.1094306013199787,
+          0.13797047945581922,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "dev_01",
+      "split": "dev",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.06497735968276294,
+          0.012494149450890668,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "dev_02",
+      "split": "dev",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.15018285415132338,
+          -0.09528707668606418,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "test_00",
+      "split": "test",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.28674798720725914,
+          -0.08096928963910836,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "test_01",
+      "split": "test",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.11583074124364107,
+          0.10598685302216324,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "test_02",
+      "split": "test",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.19717399210081174,
+          0.10540418213623717,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "test_03",
+      "split": "test",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.16941205049375016,
+          0.028336653554297875,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "test_04",
+      "split": "test",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.2091950654734473,
+          -0.049042614695717995,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "test_05",
+      "split": "test",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.20433720299645286,
+          -0.07352000692503967,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "test_06",
+      "split": "test",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.14275823500793317,
+          0.09733161268749532,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "test_07",
+      "split": "test",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.08428097540259158,
+          0.10644603288444818,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "test_08",
+      "split": "test",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.29436691687140665,
+          -0.003876276343129925,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "test_09",
+      "split": "test",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.1245246413500111,
+          -0.14661195186568207,
+          0.0
+        ]
+      }
+    }
+  ]
+}
