@@ -1,0 +1,535 @@
+{
+  "seed": 20261111,
+  "placements": [
+    {
+      "id": "dev_00",
+      "split": "dev",
+      "task": "pick_up_the_tube",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.17696272530674567,
+          0.14611095459333365,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "dev_01",
+      "split": "dev",
+      "task": "pick_up_the_tube",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.08933505249017792,
+          0.057115491857618106,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "direct_00",
+      "split": "direct",
+      "task": "pick_up_the_tube",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.28427473229464884,
+          0.12049477210656304,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "direct_01",
+      "split": "direct",
+      "task": "pick_up_the_tube",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.20459603370355542,
+          -0.10662833094731669,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "direct_02",
+      "split": "direct",
+      "task": "pick_up_the_tube",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.2328076524950646,
+          -0.06911597799050459,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "direct_03",
+      "split": "direct",
+      "task": "pick_up_the_tube",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.28891543642445894,
+          0.07359607881689828,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "direct_04",
+      "split": "direct",
+      "task": "pick_up_the_tube",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.12869157589838184,
+          0.11739194774874903,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "direct_05",
+      "split": "direct",
+      "task": "pick_up_the_tube",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.11085014663758977,
+          -0.1335820655700918,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "direct_06",
+      "split": "direct",
+      "task": "pick_up_the_tube",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.09502205363247779,
+          0.13799359923932172,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "direct_07",
+      "split": "direct",
+      "task": "pick_up_the_tube",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.19110687908831692,
+          0.019636372000536556,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "direct_08",
+      "split": "direct",
+      "task": "pick_up_the_tube",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.19057162686750898,
+          0.0992478284782943,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "direct_09",
+      "split": "direct",
+      "task": "pick_up_the_tube",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.2147044559101722,
+          -0.14550458105669548,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "adapted_00",
+      "split": "adapted",
+      "task": "pick_up_the_tube",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.1496774586902149,
+          -0.04101075649800155,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "adapted_01",
+      "split": "adapted",
+      "task": "pick_up_the_tube",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.26154394167005135,
+          0.08714612435989155,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "adapted_02",
+      "split": "adapted",
+      "task": "pick_up_the_tube",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.10003753396586987,
+          0.008875390137327993,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "adapted_03",
+      "split": "adapted",
+      "task": "pick_up_the_tube",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.2733059201624437,
+          0.07978090860366907,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "adapted_04",
+      "split": "adapted",
+      "task": "pick_up_the_tube",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.12242809866067594,
+          0.06238973227689537,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "adapted_05",
+      "split": "adapted",
+      "task": "pick_up_the_tube",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.09375628195325822,
+          -0.10607731559973287,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "adapted_06",
+      "split": "adapted",
+      "task": "pick_up_the_tube",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.26303477360123,
+          -0.005365688770957833,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "adapted_07",
+      "split": "adapted",
+      "task": "pick_up_the_tube",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.16912092501698067,
+          -0.10237909339880899,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "adapted_08",
+      "split": "adapted",
+      "task": "pick_up_the_tube",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.1610959109542216,
+          0.07785974657938555,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "adapted_09",
+      "split": "adapted",
+      "task": "pick_up_the_tube",
+      "group_offsets": {
+        "tube_and_rack": [
+          -0.10535374108281492,
+          -0.029095162081622952,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "dev_00",
+      "split": "dev",
+      "task": "place_the_centrifuge_tube_on_the_balance",
+      "group_offsets": {
+        "tube_and_balance": [
+          -0.08592641861769064,
+          -0.16178933205628704,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "dev_01",
+      "split": "dev",
+      "task": "place_the_centrifuge_tube_on_the_balance",
+      "group_offsets": {
+        "tube_and_balance": [
+          -0.10063675981281522,
+          -0.14685985984648273,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "direct_00",
+      "split": "direct",
+      "task": "place_the_centrifuge_tube_on_the_balance",
+      "group_offsets": {
+        "tube_and_balance": [
+          -0.07532815574544453,
+          -0.1485296562444394,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "direct_01",
+      "split": "direct",
+      "task": "place_the_centrifuge_tube_on_the_balance",
+      "group_offsets": {
+        "tube_and_balance": [
+          -0.037712733798749204,
+          0.003526531617644796,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "direct_02",
+      "split": "direct",
+      "task": "place_the_centrifuge_tube_on_the_balance",
+      "group_offsets": {
+        "tube_and_balance": [
+          -0.08007100532257479,
+          -0.11189349391973918,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "direct_03",
+      "split": "direct",
+      "task": "place_the_centrifuge_tube_on_the_balance",
+      "group_offsets": {
+        "tube_and_balance": [
+          -0.17139118111221996,
+          -0.1819716110184497,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "direct_04",
+      "split": "direct",
+      "task": "place_the_centrifuge_tube_on_the_balance",
+      "group_offsets": {
+        "tube_and_balance": [
+          -0.08985227246557076,
+          0.04196795260066305,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "direct_05",
+      "split": "direct",
+      "task": "place_the_centrifuge_tube_on_the_balance",
+      "group_offsets": {
+        "tube_and_balance": [
+          -0.04413737650658334,
+          -0.0380606211297706,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "direct_06",
+      "split": "direct",
+      "task": "place_the_centrifuge_tube_on_the_balance",
+      "group_offsets": {
+        "tube_and_balance": [
+          -0.1203739173434479,
+          0.03808896530139899,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "direct_07",
+      "split": "direct",
+      "task": "place_the_centrifuge_tube_on_the_balance",
+      "group_offsets": {
+        "tube_and_balance": [
+          -0.18821082294934796,
+          0.006640502714293978,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "direct_08",
+      "split": "direct",
+      "task": "place_the_centrifuge_tube_on_the_balance",
+      "group_offsets": {
+        "tube_and_balance": [
+          -0.14502141989151973,
+          -0.1663810049158516,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "direct_09",
+      "split": "direct",
+      "task": "place_the_centrifuge_tube_on_the_balance",
+      "group_offsets": {
+        "tube_and_balance": [
+          -0.10283883572119876,
+          -0.0633175078348572,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "adapted_00",
+      "split": "adapted",
+      "task": "place_the_centrifuge_tube_on_the_balance",
+      "group_offsets": {
+        "tube_and_balance": [
+          -0.05658882028501905,
+          0.01369471216017118,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "adapted_01",
+      "split": "adapted",
+      "task": "place_the_centrifuge_tube_on_the_balance",
+      "group_offsets": {
+        "tube_and_balance": [
+          -0.047597475772900716,
+          -0.03236173720995855,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "adapted_02",
+      "split": "adapted",
+      "task": "place_the_centrifuge_tube_on_the_balance",
+      "group_offsets": {
+        "tube_and_balance": [
+          -0.1176410436067905,
+          0.006080372498023484,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "adapted_03",
+      "split": "adapted",
+      "task": "place_the_centrifuge_tube_on_the_balance",
+      "group_offsets": {
+        "tube_and_balance": [
+          -0.12267947763804639,
+          -0.16573715307560458,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "adapted_04",
+      "split": "adapted",
+      "task": "place_the_centrifuge_tube_on_the_balance",
+      "group_offsets": {
+        "tube_and_balance": [
+          -0.18184712869786337,
+          -0.0991209524180206,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "adapted_05",
+      "split": "adapted",
+      "task": "place_the_centrifuge_tube_on_the_balance",
+      "group_offsets": {
+        "tube_and_balance": [
+          -0.15609956765456076,
+          0.00010315620517417634,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "adapted_06",
+      "split": "adapted",
+      "task": "place_the_centrifuge_tube_on_the_balance",
+      "group_offsets": {
+        "tube_and_balance": [
+          -0.10315065957332577,
+          0.016221499004970857,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "adapted_07",
+      "split": "adapted",
+      "task": "place_the_centrifuge_tube_on_the_balance",
+      "group_offsets": {
+        "tube_and_balance": [
+          -0.0969157962892201,
+          -0.18314129869434745,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "adapted_08",
+      "split": "adapted",
+      "task": "place_the_centrifuge_tube_on_the_balance",
+      "group_offsets": {
+        "tube_and_balance": [
+          -0.11912298917193956,
+          -0.10029119843360859,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "adapted_09",
+      "split": "adapted",
+      "task": "place_the_centrifuge_tube_on_the_balance",
+      "group_offsets": {
+        "tube_and_balance": [
+          -0.18894693670983667,
+          0.02235839879562382,
+          0.0
+        ]
+      }
+    }
+  ],
+  "pairing": "Same recorded layout per task/condition across all three robots",
+  "held_out": "direct and adapted layouts are disjoint generated rows; dev never scored"
+}
