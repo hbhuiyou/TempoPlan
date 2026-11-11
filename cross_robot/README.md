@@ -1,5 +1,9 @@
 # 单任务跨机械臂可行性测试
 
+最新优化见[迁移故障诊断手册](MIGRATION_DIAGNOSTICS.md)与[优化测试报告](../results/cross_robot_20261111/OPTIMIZATION_REPORT.md)。Nero与xArm7已在开发预算内抓取成功；xArm7仍超过原7秒任务时限。可用`python3 -m cross_robot.diagnose --run 回合目录 --compare 历史回合目录`进行基于日志的症状对照，用`python3 -m cross_robot.planning`离线检查姿态可行性。
+
+以下记录保留先前一轮的测试边界；当前结果以优化报告中的最终确认回合为准。
+
 当前范围为`pick_up_the_tube`单任务。已完成Franka、Nero、xArm7三臂尝试和六轴UR5e空载关节/闭环位姿验证，均在Isaac Sim中进行。共同调整版配方下，Franka抓取成功，Nero和xArm7在闭爪前触发运动保护；UR5e基础位姿控制通过，尚未验证抓取。最终证据与限制见[三臂及六轴报告](../results/cross_robot_20261111/THREE_ARM_GENERALIZATION.md)。
 
 本目录为独立实验实现，冻结v2和Pipette源码不改写。桥接器沿用任务评价和交互接口，在独立后端实现Jacobian质心到link参考点转换、完整位姿前馈、按本机配置的重力前馈与限位处理。新增接口以完整TCP位姿表达轨迹，每个采样点换算为受控末端位姿；关节维数按运行时模型确定。夹爪状态按本机型关节开闭设定归一化，不把xArm7旋转读数当作米。
