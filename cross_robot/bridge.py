@@ -111,6 +111,20 @@ class CrossRobotBridge(TaskBridge):
         self.gravity_flags={str(p.GetPath()):p.GetAttribute('physxRigidBody:disableGravity').Get()
             for p in Usd.PrimRange(root) if p.HasAPI(UsdPhysics.RigidBodyAPI)}
         self.use_gravity_ff=not all(v is True for v in self.gravity_flags.values())
+        for key,field,writer in [('joint_position_gain_scale','joint_stiffness',self.robot.write_joint_stiffness_to_sim),
+                                 ('joint_velocity_gain_scale','joint_damping',self.robot.write_joint_damping_to_sim)]:
+            scale=self.control_profile.get(key,1.)
+            if scale!=1.:writer(getattr(self.robot.data,field)[:,s.arm_joint_ids]*scale,joint_ids=s.arm_joint_ids)
+        for key,field,writer in [('gripper_position_gain_scale','joint_stiffness',self.robot.write_joint_stiffness_to_sim),
+                                 ('gripper_velocity_gain_scale','joint_damping',self.robot.write_joint_damping_to_sim)]:
+            scale=self.control_profile.get(key,1.)
+            if scale!=1.:writer(getattr(self.robot.data,field)[:,s.gripper_joint_ids]*scale,joint_ids=s.gripper_joint_ids)
+        if 'gripper_effort_limit' in self.control_profile:
+            limit=self.robot.data.joint_effort_limits[:,s.gripper_joint_ids].clone()
+            limit.clamp_(max=self.control_profile['gripper_effort_limit'])
+            self.robot.write_joint_effort_limit_to_sim(limit,joint_ids=s.gripper_joint_ids)
+        self.model_data=self.serial_model_data()
+        write_json(self.path/'kinematic_model.json',self.model_data)
         mark('joint_units_read')
         write_json(self.path/'hardware.json', {
             'robot_spec': asdict(s.robot_spec), 'task': self.task.task_id,
@@ -118,6 +132,8 @@ class CrossRobotBridge(TaskBridge):
             'arm_joint_names': [self.robot.joint_names[j] for j in s.arm_joint_ids],
             'gripper_joint_names': [self.robot.joint_names[j] for j in s.gripper_joint_ids],
             'gripper_joint_units': self.gripper_units,
+            'gripper_drive':{field:getattr(self.robot.data,field)[0,s.gripper_joint_ids].detach().cpu().tolist()
+                for field in ['joint_stiffness','joint_damping','joint_effort_limits']},
             'kinematics': self.kinematic_diagnostics(), 'solver': self.solver,
             'gravity_disabled_per_body':self.gravity_flags,
             'own_gravity_feedforward_enabled':self.use_gravity_ff,
@@ -178,12 +194,32 @@ class CrossRobotBridge(TaskBridge):
         result['joint_damping']=r.data.joint_damping[0,s.arm_joint_ids].detach().cpu().tolist()
         result['applied_torque_nm']=r.data.applied_torque[0,s.arm_joint_ids].detach().cpu().tolist()
         result['effort_limits_nm']=r.data.joint_effort_limits[0,s.arm_joint_ids].detach().cpu().tolist()
+        for field in ['joint_friction_coeff','joint_dynamic_friction_coeff','joint_viscous_friction_coeff']:
+            value=getattr(r.data,field,None)
+            if value is not None:result[field]=value[0,s.arm_joint_ids].detach().cpu().tolist()
         return result
+
+    def serial_model_data(self):
+        from cross_robot.kinematics import jacobian_at_point
+        r,s=self.robot,self.session
+        j=r.root_physx_view.get_jacobians()[0,s.ee_body_id-1,:,s.arm_joint_ids].detach().cpu().numpy()
+        d=(r.data.body_link_pos_w[0,s.ee_body_id]-r.data.body_com_pos_w[0,s.ee_body_id]).detach().cpu().numpy()
+        state=self.state()
+        return {'source':'Own robot state and measured link-origin Jacobian; no object poses',
+            'assumptions':'Fixed base, serial revolute joints in ancestor order; validate through physical joint probe',
+            'joint_names':[r.joint_names[i] for i in s.arm_joint_ids],
+            'joint_positions_rad':state['joint_position_rad'],
+            'soft_limits_rad':r.data.soft_joint_pos_limits[0,s.arm_joint_ids].detach().cpu().tolist(),
+            'link_origin_jacobian':jacobian_at_point(j,d).tolist(),
+            'ee_position_world_m':state['ee_position_world_m'],
+            'ee_quaternion_wxyz':state['ee_quaternion_wxyz']}
 
     def joint_consistency_probe(self):
         """Bounded own-joint movements check Jacobian/velocity frame contracts."""
         if self.evaluation_active: raise ValueError('Joint probes are calibration-only')
         r,s,t=self.robot,self.session,self.torch
+        from cross_robot.planning import SerialModel
+        model=SerialModel(self.model_data)
         original=self.ik; base=r.data.joint_pos[:,s.arm_joint_ids].clone()
         class JointTargets:
             def __init__(self,q): self.q=q
@@ -220,7 +256,12 @@ class CrossRobotBridge(TaskBridge):
                         com_delta=r.data.body_com_pos_w[:,s.ee_body_id]-com_before
                         d=link_before-com_before
                         shifted_delta=predicted_delta[:,:3]+t.linalg.cross(predicted_delta[:,3:],d,dim=-1)
+                        mp,ma=model.errors(r.data.joint_pos[0,s.arm_joint_ids].detach().cpu().numpy(),
+                            r.data.body_link_pos_w[0,s.ee_body_id].detach().cpu().numpy(),
+                            rotation(r.data.body_link_quat_w[0,s.ee_body_id].detach().cpu().numpy()))
                         rows.append({'joint_index':joint,'predicted_twist':predicted[0].detach().cpu().tolist(),
+                            'serial_model_position_error_m':float(np.linalg.norm(mp)),
+                            'serial_model_orientation_error_rad':float(np.linalg.norm(ma)),
                             'link_twist':link[0].detach().cpu().tolist(),'com_twist':com[0].detach().cpu().tolist(),
                             'link_linear_residual_m_s':float(t.linalg.vector_norm(predicted[:,:3]-link[:,:3])),
                             'com_linear_residual_m_s':float(t.linalg.vector_norm(predicted[:,:3]-com[:,:3])),
@@ -233,6 +274,8 @@ class CrossRobotBridge(TaskBridge):
             self.target_quat=r.data.body_quat_w[:,s.ee_body_id].clone()
         if not rows: raise RuntimeError('No measurable motion in own-joint probe')
         result={'scope':'Own robot joint probes before task; no object truth', 'samples':rows,
+            'serial_model_max_position_error_m':max(x['serial_model_position_error_m'] for x in rows),
+            'serial_model_max_orientation_error_rad':max(x['serial_model_orientation_error_rad'] for x in rows),
             'mean_link_linear_residual_m_s':float(np.mean([x['link_linear_residual_m_s'] for x in rows])),
             'mean_com_linear_residual_m_s':float(np.mean([x['com_linear_residual_m_s'] for x in rows])),
             'mean_link_delta_error_m':float(np.mean([x['link_delta_error_m'] for x in rows])),
@@ -345,6 +388,7 @@ class CrossRobotBridge(TaskBridge):
         max_error = 0.; max_angle = 0.
         previous_ep = np.asarray(state['ee_position_world_m'])
         previous_er = rotation(state['ee_quaternion_wxyz'])
+        samples=[]; feedback_wait_steps=0
         try:
             for fraction, _ in profile:
                 tcp_p = p0+(p1-p0)*fraction
@@ -364,7 +408,32 @@ class CrossRobotBridge(TaskBridge):
                 error = float(np.linalg.norm(np.asarray(actual['tcp_position_world_m'])-tcp_p))
                 angular_error = Rotation.from_matrix(rotation(actual['tcp_quaternion_wxyz'])@rotation(tcp_q).T).magnitude()
                 max_error = max(max_error, error); max_angle = max(max_angle, float(angular_error))
+                samples.append({'fraction':float(fraction),'desired_tcp_m':tcp_p.tolist(),
+                    'actual_tcp_m':actual['tcp_position_world_m'],'position_error_m':error,
+                    'orientation_error_rad':float(angular_error),
+                    'kinematics':self.kinematic_diagnostics()})
                 if error > .04: raise RuntimeError(f'TCP path tracking error {error:.4f}m exceeds .04m')
+                # Time-scale to measured motion instead of advancing an
+                # open-loop Cartesian clock while a slower robot falls behind.
+                # This does not relax the existing path/endpoint thresholds.
+                for wait_step in range(30):
+                    if error <= .012 and angular_error <= .035:break
+                    # The finite profile, 30 waits per sample and the original
+                    # episode budget bound execution. Total waits across a
+                    # progressing path are not evidence that progress stalled.
+                    self.commanded_velocity=self.torch.zeros_like(self.commanded_velocity)
+                    self.commanded_angular_velocity=self.torch.zeros_like(self.commanded_angular_velocity)
+                    self.step(1);feedback_wait_steps+=1
+                    actual=self.state()
+                    error=float(np.linalg.norm(np.asarray(actual['tcp_position_world_m'])-tcp_p))
+                    angular_error=Rotation.from_matrix(rotation(actual['tcp_quaternion_wxyz'])@rotation(tcp_q).T).magnitude()
+                    max_error=max(max_error,error);max_angle=max(max_angle,float(angular_error))
+                    if error>.04:raise RuntimeError(f'TCP feedback tracking error {error:.4f}m exceeds .04m')
+        except Exception as exc:
+            write_json(self.path/'path_failure.json',{'error':str(exc),'start':state,
+                'requested_tcp_position_m':p1.tolist(),'requested_tcp_quaternion_wxyz':q1,
+                'samples':samples,'actual':self.state()})
+            raise
         finally:
             self.commanded_velocity = None
             self.commanded_angular_velocity = None
@@ -387,10 +456,12 @@ class CrossRobotBridge(TaskBridge):
                 'kinematics':self.kinematic_diagnostics(), 'solver':self.solver,'settling':settling})
             raise RuntimeError(f'TCP endpoint position={error:.4f}m orientation={angular_error:.4f}rad')
         return {'robot': self.state(), 'maximum_tcp_tracking_error_m': max_error,
+            'feedback_wait_steps':feedback_wait_steps,
             'maximum_orientation_tracking_error_rad': max_angle,
             'endpoint_error_m': error, 'orientation_error_rad': angular_error,'settling':settling}
 
     def dispatch(self, op, args):
+        if op == 'kinematic_model':return self.model_data
         if op == 'hardware_geometry': return self.own_finger_geometry(args.get('approach_axis_ee',(0,0,1)))
         if op == 'kinematic_diagnostics': return self.kinematic_diagnostics()
         if op == 'joint_consistency_probe': return self.joint_consistency_probe()

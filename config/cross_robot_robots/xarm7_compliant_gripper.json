@@ -1,0 +1,95 @@
+{
+  "robot_spec": {
+    "robot_id": "xarm7",
+    "display_name": "UFactory xArm7",
+    "default_prim_path": "/World/xarm7",
+    "default_root_pos": [
+      0.04,
+      0.0,
+      0.02
+    ],
+    "default_root_rot": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "default_joint_pos": {
+      "joint1": 0.0,
+      "joint2": -0.75,
+      "joint3": 0.0,
+      "joint4": 1.2,
+      "joint5": 0.0,
+      "joint6": 0.8,
+      "joint7": 0.0,
+      "drive_joint": 0.0
+    },
+    "arm_joint_pattern": "joint[1-7]",
+    "gripper_joint_pattern": "drive_joint",
+    "ee_body_pattern": "xarm_gripper_base_link",
+    "gripper_probe_body_patterns": [
+      "left_finger",
+      "right_finger",
+      "xarm_gripper_base_link"
+    ],
+    "wrist_camera": {
+      "name": "wrist",
+      "prim_path": "{robot_prim_path}/xarm7/link7/WristCamera",
+      "translation": [
+        0.29541,
+        -0.19765,
+        -0.65107
+      ],
+      "rotation_xyz": [
+        160.52774,
+        15.771422,
+        92.49756
+      ],
+      "focal_length": 58.2,
+      "enable_sensor_capture": true
+    },
+    "main_camera": null,
+    "top_camera": null,
+    "asset_module": "",
+    "asset_name": "",
+    "usd_path": "Asset/Robot/xarm7/xarm7.usd",
+    "gripper_actuator_names": [],
+    "gripper_open_pos": 0.0,
+    "gripper_close_pos": 0.85,
+    "gripper_toggle_key": "",
+    "arm_stiffness": 800.0,
+    "arm_damping": 40.0,
+    "arm_effort_limit": 1000.0,
+    "arm_velocity_limit": 5.0,
+    "arm_armature": null,
+    "arm_friction": null,
+    "arm_viscous_friction": null,
+    "gripper_stiffness": 10000.0,
+    "gripper_damping": 1000.0,
+    "gripper_effort_limit": 1000.0,
+    "gripper_velocity_limit": 3.0,
+    "gripper_armature": null,
+    "gripper_friction": null,
+    "gripper_viscous_friction": null,
+    "ik_command_type": "pose",
+    "ik_joint_pattern": "",
+    "manual_pitch_joint_pattern": "",
+    "manual_roll_joint_pattern": "",
+    "actuator_groups": [],
+    "fixed_base_body_path": "",
+    "disable_gravity": null,
+    "enabled_self_collisions": null,
+    "solver_position_iteration_count": null,
+    "solver_velocity_iteration_count": null
+  },
+  "control_profile": {
+    "gravity_feedforward_fraction": 0.4,
+    "gravity_feedforward_limit_nm": 20.0,
+    "joint_position_gain_scale": 5.0,
+    "joint_velocity_gain_scale": 3.0,
+    "gripper_position_gain_scale": 0.02,
+    "gripper_velocity_gain_scale": 0.01,
+    "gripper_effort_limit": 5.0
+  },
+  "experimental_note": "Versioned contact compliance test after tube ejection with generic gripper10000/1000/1000. Arm4000/120 from empty probe. Gripper200/10, native revolute effort capped5Nm. No mounting, joint limit, collision or task target modifications. Empty gripper qualification required."
+}

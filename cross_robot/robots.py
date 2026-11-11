@@ -50,11 +50,27 @@ def register_descriptor(robot_id, path):
     if robot_id in ROBOT_REGISTRY and asdict(ROBOT_REGISTRY[robot_id])!=asdict(spec):
         raise ValueError('Descriptor cannot silently replace an existing robot spec')
     profile=dict(document.get('control_profile',{}))
-    unknown=set(profile)-{'gravity_feedforward_fraction','gravity_feedforward_limit_nm'}
+    unknown=set(profile)-{'gravity_feedforward_fraction','gravity_feedforward_limit_nm',
+                         'joint_position_gain_scale','joint_velocity_gain_scale',
+                         'gripper_position_gain_scale','gripper_velocity_gain_scale','gripper_effort_limit'}
     if unknown:raise ValueError('Unknown controller settings: '+str(unknown))
     fraction=float(profile.get('gravity_feedforward_fraction',.4))
     torque=float(profile.get('gravity_feedforward_limit_nm',20.))
     if not .05<=fraction<=.8 or not 0<torque<=100 or not np.isfinite(torque):
         raise ValueError('Invalid bounded gravity feedforward settings')
+    position_scale=float(profile.get('joint_position_gain_scale',1.))
+    velocity_scale=float(profile.get('joint_velocity_gain_scale',1.))
+    if not 1<=position_scale<=8 or not 1<=velocity_scale<=5:
+        raise ValueError('Invalid bounded drive gain scales')
+    grip_position=float(profile.get('gripper_position_gain_scale',1.))
+    grip_velocity=float(profile.get('gripper_velocity_gain_scale',1.))
+    grip_effort=profile.get('gripper_effort_limit')
+    if not .0001<=grip_position<=1. or not .0001<=grip_velocity<=1.:
+        raise ValueError('Invalid bounded gripper gain scales')
+    if grip_effort is not None and not .1<=float(grip_effort)<=100.:
+        raise ValueError('Invalid gripper native effort cap')
     ROBOT_REGISTRY[robot_id]=spec
-    return {'gravity_feedforward_fraction':fraction,'gravity_feedforward_limit_nm':torque}
+    return {'gravity_feedforward_fraction':fraction,'gravity_feedforward_limit_nm':torque,
+            'joint_position_gain_scale':position_scale,'joint_velocity_gain_scale':velocity_scale,
+            'gripper_position_gain_scale':grip_position,'gripper_velocity_gain_scale':grip_velocity,
+            **({'gripper_effort_limit':float(grip_effort)} if grip_effort is not None else {})}

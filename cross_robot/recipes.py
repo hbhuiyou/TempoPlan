@@ -24,13 +24,11 @@ def pickup_commands(rim, current_tcp, retry=False):
     p = dict(PARAMETERS)
     grasp = np.asarray(rim, float) + [0, 0, -(p['retry_below_rim_m'] if retry else p['grasp_below_rim_m'])]
     approach = grasp + [0, 0, p['clearance_m']]
-    high = np.asarray(current_tcp, float).copy(); high[2] = approach[2]
     return [
         {'op': 'ensure_open'},
-        {'op': 'pose', 'position': high.tolist(), 'speed': p['transit_speed_m_s']},
-        {'op': 'pose', 'position': high.tolist(), 'quaternion': grasp_orientation(), 'speed': p['transit_speed_m_s']},
-        {'op': 'pose', 'position': [float(approach[0]), float(approach[1]), float(high[2])], 'speed': p['transit_speed_m_s']},
-        {'op': 'pose', 'position': approach.tolist(), 'speed': p['transit_speed_m_s']},
+        # Align while approaching. A vertical move at the original hand pose
+        # can be infeasible near a limit even when the final grasp is feasible.
+        {'op': 'pose', 'position': approach.tolist(), 'quaternion': grasp_orientation(), 'speed': p['transit_speed_m_s']},
         {'op': 'pose', 'position': grasp.tolist(), 'speed': p['descent_speed_m_s']},
         {'op': 'close'},
         {'op': 'translate', 'delta': [0, 0, p['proof_lift_m']], 'speed': p['transit_speed_m_s']},
