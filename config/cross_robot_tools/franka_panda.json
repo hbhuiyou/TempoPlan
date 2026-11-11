@@ -1,0 +1,28 @@
+{
+  "robot": "franka_panda",
+  "reference_link": "panda_hand",
+  "ee_to_tcp": {
+    "position_m": [
+      0.0,
+      0.0,
+      0.10329976851087783
+    ],
+    "quaternion_wxyz": [
+      0.7071070026755758,
+      0.0,
+      0.0,
+      0.7071065596974501
+    ]
+  },
+  "axes": {
+    "approach": "+z",
+    "closing": "+x"
+  },
+  "units": "m,rad,wxyz",
+  "source": "/root/Coding Agent/results/cross_robot_20261111/pick_up_the_tube/franka_panda/dev_00/hardware_00/hardware_geometry_open.json",
+  "source_sha256": "512f7cbe11ecef65e201d97551f84232f611dc956cd07d7619a1878e6373fd70",
+  "method": "Closing axis from open finger body separation; +z from EE; TCP 9mm behind the common maximum finger mesh z, centered between finger tips.",
+  "status": "Geometry-derived provisional calibration; actual empty-motion and grasp evidence required",
+  "aperture_m_calibrated": false,
+  "task_target_coordinates_used": false
+}

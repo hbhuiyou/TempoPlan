@@ -1,0 +1,28 @@
+{
+  "robot": "nero_gripper_d435",
+  "reference_link": "gripper_flange",
+  "ee_to_tcp": {
+    "position_m": [
+      0.0,
+      0.0,
+      0.188819979530325
+    ],
+    "quaternion_wxyz": [
+      0.707106802158158,
+      0.0,
+      0.0,
+      0.7071067602149362
+    ]
+  },
+  "axes": {
+    "approach": "+z",
+    "closing": "+x"
+  },
+  "units": "m,rad,wxyz",
+  "source": "/root/Coding Agent/results/cross_robot_20261111/pick_up_the_tube/nero_gripper_d435/dev_00/hardware_00/hardware_geometry_open.json",
+  "source_sha256": "f608a27a7d0bc4ce46751d41e0ebd9fc8b74bcf280cc61ea6472b004e6034038",
+  "method": "Closing axis from open finger body separation; +z from EE; TCP 9mm behind the common maximum finger mesh z, centered between finger tips.",
+  "status": "Geometry-derived provisional calibration; actual empty-motion and grasp evidence required",
+  "aperture_m_calibrated": false,
+  "task_target_coordinates_used": false
+}
