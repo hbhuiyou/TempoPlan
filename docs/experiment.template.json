@@ -1,0 +1,58 @@
+{
+  "experiment_id": null,
+  "platform": {
+    "name": null,
+    "sdk_version": null,
+    "adapter_revision": null
+  },
+  "task": {
+    "id": null,
+    "description": null,
+    "robot_id": null,
+    "required_visual_verdict": null
+  },
+  "agent": {
+    "model": null,
+    "settings": null,
+    "prompt_sha256": null
+  },
+  "qualification": {
+    "record": null,
+    "hardware_fingerprint": null
+  },
+  "budgets": {
+    "development_sim_s": null,
+    "original_deadline_sim_s": null,
+    "development_wall_s": null,
+    "max_grasp_attempts": null
+  },
+  "layouts": {
+    "seed": null,
+    "development_ids": [],
+    "held_out_ids": [],
+    "planned_test_count": null,
+    "retry_rule": null
+  },
+  "freeze": {
+    "source_sha256": {},
+    "config_sha256": {},
+    "layout_sha256": null,
+    "evaluator_version": null
+  },
+  "accounting": {
+    "development_started_at": null,
+    "first_success_at": null,
+    "development_rounds_used": 0,
+    "excluded_intervals": [],
+    "development_wall_s": null,
+    "test_wall_s": null
+  },
+  "episodes": [],
+  "report": {
+    "successes": null,
+    "valid_tests": 0,
+    "incomplete_tests": null,
+    "confidence_interval_95": null,
+    "visual_review_source": null
+  }
+}

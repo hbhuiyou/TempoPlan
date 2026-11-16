@@ -1,0 +1,44 @@
+# 接入一个仿真平台
+
+将平台的仿真 SDK 放到平台分支。Base 的公共控制器只依赖 [适配器接口](../robot_base/adapter.py)。平台要提供以下方法：
+
+| 方法 | 平台职责 |
+|---|---|
+| `dt` | 控制周期，以秒计。若一次控制周期包含多个物理子步，所有子步的合计时长等于此值。 |
+| `read_state()` | 返回测量的世界系末端位置、姿态、最大归一化关节速度，以及可用的归一化夹爪开度。执行读取时仿真保持在当前步。 |
+| `step(command)` | 执行一周期。把世界系末端目标和前馈转换给平台自己的笛卡尔驱动或关节求解器。平台负责工作空间、关节限位、动作超时和碰撞保护。 |
+| `stop_motion()` | 清除运动前馈并安全保持。在成功、跟踪保护、超限和适配器异常后都可能调用。 |
+| `set_gripper(closed=...)` | 有夹爪的平台另外实现。平台负责动作完成判据、限值和耗时记录。 |
+
+位置用米，速度用米/秒，角度用弧度，旋转四元数用 `w,x,y,z`。末端和工具姿态是各自坐标系到世界坐标系的旋转。关节速度利用率是各关节 `abs(实测速度)/速度上限` 的最大值。夹爪按标定开度归一化，1 表示张开，0 表示空爪闭合参考位。无夹爪适配器返回空序列。影响跟踪保护的安全限制由仿真平台落实。
+
+## 控制 TCP
+
+`tool` 是末端到工具中心点的刚体变换。下面使用已实现的仿真适配器 `adapter` 和该平台标定得到的 `tool`。在已审核有安全余量的空载场景中做小位移探针。
+
+~~~python
+from robot_base.controller import ContinuousController
+
+arm = ContinuousController(adapter, tool)
+position, orientation = arm.read_tcp_pose()
+probe = position.copy()
+probe[2] += 0.01
+result = arm.move_tcp_pose(
+    probe, orientation, speed_m_s=0.05, motion_context="empty"
+)
+if not result["settled"]:
+    raise RuntimeError(result["settling_stop_reason"])
+~~~
+
+在固定周期里，控制器重复计算目标 TCP、转换为末端目标、推进物理步、读取实际位姿，再按误差调整轨迹速度。返回物理轨迹时间、收敛时间、结束原因和采样误差。调用方依据这些字段判断动作是否完成，并把测量结果和平台评估证据一起保存。
+
+`motion_context` 支持 `empty`、`contact_possible`、`visually_held` 和 `unknown`。声明空载前应审查场景并确认夹爪打开。闭爪后使用 `contact_possible`，取得当前抬升图像并确认持物后才使用 `visually_held`。夹爪开度和 TCP 稳定用于控制收敛，最终夹持判据由任务层验证。
+
+## 接入后的检查顺序
+
+1. 核对基座、关节与末端链接，确认轴、尺度、关节方向和限值。用小范围关节运动核对位置与 Jacobian。若 SDK 返回质心 Jacobian，可用 `jacobian_at_point` 平移到受控参考点。
+2. 标定完整的末端到 TCP 平移和旋转，做空载平移、返回、原地旋转和恢复。夹爪模式另测打开、闭合和可恢复性。保存配置、控制版本、实测误差及日志。
+3. 提供 `measurement_id` 和每台已标定相机的 `K`、`position_world_m`、`quat_world_from_optical_wxyz` 和 `depth_m`。光学轴定义为右、下、前，深度取 Z。`depth_m` 接受二维 NumPy 数组或归档文件路径。相机名字由平台决定，只有提供深度及外参的视角可以定位。
+4. 当工具、驱动、周期、控制代码或资产改变时，重新检查相关标定。通过空载检查后，另做有图像证据的持物响应和任务验证。
+
+[planning.py](../robot_base/planning.py) 提供固定基座、串联旋转关节的离线模型与有界 IK。模型输入来自自身关节和连杆原点 Jacobian；一次求解只证明该数值解在关节约束内，碰撞和任务成功由仿真检查。
