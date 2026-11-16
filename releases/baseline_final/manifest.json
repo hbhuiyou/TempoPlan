@@ -1,0 +1,14 @@
+{
+  "model": "Codex GPT-6, same fixed session; deployment ID unavailable",
+  "files": {
+    "cap/__init__.py": "6e36a8bf988edae796c2d8651b604081ac01f18acabab8847fe9ec84cc69c947",
+    "cap/client.py": "fca93274c12d7e63ef941a63e331c565b492e7e006be206d93dd08b43785e25f",
+    "cap/geometry.py": "9f583d0378cbc75bb7699147820d093be52e304a095a45644b0f503d9c8682a6",
+    "cap/vision.py": "75232b9a79b50a2c8fb81535d2597141af695562b78705ddef37be9c68d9217c",
+    "policy.py": "fd5ba01a6e47965fc9aaf8a7c0755bf89c47f10a0b5654f6e4cc5b5def06c1a2"
+  },
+  "layout_sha256": "1d3a5421f8caac280bf755cb567d763293aa003a03c26102fc0d586c52996dea",
+  "controller_sha256": "525f054f5242aca56025139a1ce481a6ad9c70c9d1aef7dafa8881d5406474f9",
+  "model_weights_updated": false,
+  "note": "Model label is declared session provenance; exact backend deployment ID is not exposed."
+}

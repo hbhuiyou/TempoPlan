@@ -1,0 +1,48 @@
+{
+  "files": {
+    "ablation/io.py": "ac3f8cb3abcd6d1c9e35270ac6373fa58455eabafa051a0653b39b29e52aaa1a",
+    "ablation/policy.py": "930e094d6f5e327b8309ee5b39968efae377079c779709e8ddd0f0647f3d182f",
+    "ablation/perception.py": "760832fb8b631e9884fca5ad001e7442f9feff73732696a1c37f9d9f993cb8b1",
+    "ablation/__init__.py": "03df02ab001c47a25e65d41bfd28dfeee14c358b469448c4d423071966deb16a",
+    "cap/vision.py": "75232b9a79b50a2c8fb81535d2597141af695562b78705ddef37be9c68d9217c",
+    "cap/geometry.py": "9f583d0378cbc75bb7699147820d093be52e304a095a45644b0f503d9c8682a6",
+    "cap/client.py": "fca93274c12d7e63ef941a63e331c565b492e7e006be206d93dd08b43785e25f",
+    "cap/__init__.py": "6e36a8bf988edae796c2d8651b604081ac01f18acabab8847fe9ec84cc69c947"
+  },
+  "host_files": {
+    "ablation/bridge.py": "82b0386cea3ce024653d95f8e43f9897379b0931aea03cfb50d799d82f00d471",
+    "ablation/run.py": "46358b6e0a43ab780886d301994aac5d492ccff95663bc731f53990e3e01dbec",
+    "ablation/io.py": "ac3f8cb3abcd6d1c9e35270ac6373fa58455eabafa051a0653b39b29e52aaa1a",
+    "cap/equipment.py": "e839f602be219433c8c0115c0aba3b286dda6f51a8db4f25eda338d4c67df983",
+    "cap/geometry.py": "9f583d0378cbc75bb7699147820d093be52e304a095a45644b0f503d9c8682a6",
+    "cap/client.py": "fca93274c12d7e63ef941a63e331c565b492e7e006be206d93dd08b43785e25f"
+  },
+  "layouts_sha256": "cc1fe9c3d85925b3c1681c808b62f183240490e27bf4c29e30aa1fcd2f5bcdf5",
+  "modes": [
+    "legacy_top",
+    "top",
+    "main",
+    "top_main"
+  ],
+  "model": "same current Coding Agent session; deployment ID unavailable",
+  "model_weights_updated": false,
+  "test_layouts": 20,
+  "primary_contrast": [
+    "top",
+    "top_main"
+  ],
+  "secondary_contrasts": [
+    [
+      "legacy_top",
+      "top"
+    ],
+    [
+      "main",
+      "top_main"
+    ]
+  ],
+  "motion_program_shared": true,
+  "task_retries_per_episode": 0,
+  "recording": "All three cameras logged; perception is explicitly restricted to assigned views.",
+  "depth_retention": "Lossless gzip with raw SHA256; load_depth resolves original .npy paths."
+}
