@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from robot_base.adapter import ArmState
+from robot_base.adapter import ArmState, MotionLimitError
 from robot_base.controller import ContinuousController, MotionError
 from robot_base.geometry import quaternion
 
@@ -100,3 +100,74 @@ class ContinuousControllerTests(unittest.TestCase):
                 [.01, 0, .1], [1, 0, 0, 0], speed_m_s=1.
             )
         self.assertEqual(adapter.commands, [])
+
+    def test_model_selected_translation_keeps_the_current_orientation(self):
+        adapter = SimulatedAdapter()
+        adapter.orientation = quaternion(Rotation.from_rotvec([0, .3, 0]).as_matrix())
+        arm = ContinuousController(adapter, TOOL)
+        original_position, original_orientation = arm.read_tcp_pose()
+        delta = np.asarray([.025, -.02, .01])
+        result = arm.move_relative(delta, speed_m_s=.05, motion_context="empty")
+        position, orientation = arm.read_tcp_pose()
+        np.testing.assert_allclose(position, np.asarray(original_position) + delta, atol=1e-9)
+        np.testing.assert_allclose(orientation, original_orientation, atol=1e-9)
+        self.assertTrue(result["settled"])
+
+    def test_relative_rotation_uses_world_axes_and_preserves_tcp_position(self):
+        adapter = SimulatedAdapter()
+        initial_rotation = Rotation.from_rotvec([.4, 0., 0.])
+        adapter.orientation = quaternion(initial_rotation.as_matrix())
+        arm = ContinuousController(adapter, TOOL)
+        original_position, _ = arm.read_tcp_pose()
+        arm.rotate_relative([0., 0., .3], motion_context="empty")
+        position, orientation = arm.read_tcp_pose()
+        expected = Rotation.from_rotvec([0., 0., .3]) * initial_rotation
+        np.testing.assert_allclose(position, original_position, atol=1e-9)
+        np.testing.assert_allclose(orientation, quaternion(expected.as_matrix()), atol=1e-9)
+
+    def test_hold_sends_the_same_measured_pose_with_zero_feedforward(self):
+        adapter = SimulatedAdapter()
+        arm = ContinuousController(adapter, TOOL)
+        result = arm.hold(2.5 * adapter.dt)
+        self.assertEqual(result["steps"], 3)
+        self.assertAlmostEqual(result["hold_s"], 3 * adapter.dt)
+        for command in adapter.commands:
+            self.assertEqual(command.ee_position_world_m, [0., 0., 0.])
+            self.assertEqual(command.linear_velocity_world_m_s, (0., 0., 0.))
+            self.assertEqual(command.angular_velocity_world_rad_s, (0., 0., 0.))
+        self.assertTrue(adapter.stopped)
+
+    def test_platform_limit_is_reported_and_stops_the_arm(self):
+        class LimitedAdapter(SimulatedAdapter):
+            def step(self, command):
+                raise MotionLimitError("workspace boundary")
+
+        adapter = LimitedAdapter()
+        with self.assertRaisesRegex(MotionLimitError, "workspace boundary"):
+            ContinuousController(adapter, TOOL).move_relative([.01, 0., 0.])
+        self.assertTrue(adapter.stopped)
+
+    def test_optional_gripper_reports_measured_opening(self):
+        class AdapterWithGripper(SimulatedAdapter):
+            def __init__(self):
+                super().__init__()
+                self.opening = 1.
+
+            def set_gripper(self, *, closed):
+                self.opening = .4 if closed else 1.
+
+            def read_state(self):
+                state = super().read_state()
+                return ArmState(state.ee_position_world_m, state.ee_quaternion_wxyz,
+                                state.max_joint_speed_fraction, [self.opening])
+
+        adapter = AdapterWithGripper()
+        arm = ContinuousController(adapter, TOOL, gripper=adapter)
+        self.assertIn("close_gripper", arm.capabilities()["actions"])
+        self.assertEqual(arm.close_gripper()["normalized_opening_per_joint"], [.4])
+        self.assertEqual(arm.open_gripper()["normalized_opening_per_joint"], [1.])
+        self.assertEqual(adapter.commands, [])
+        arm_only = ContinuousController(adapter, TOOL)
+        self.assertNotIn("close_gripper", arm_only.capabilities()["actions"])
+        with self.assertRaises(NotImplementedError):
+            arm_only.close_gripper()

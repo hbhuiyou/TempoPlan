@@ -4,7 +4,7 @@ import math
 import numpy as np
 from scipy.spatial.transform import Rotation, Slerp
 
-from .adapter import ArmAdapter, ArmState, CartesianCommand
+from .adapter import ArmAdapter, ArmState, CartesianCommand, GripperAdapter
 from .geometry import ee_from_tcp, quaternion, rotation, tcp_from_ee
 from .motion import MotionContract, SettlingMonitor, SmoothGovernor
 from .trajectory import transit_profile
@@ -27,6 +27,7 @@ class ContinuousController:
         adapter: ArmAdapter,
         tool,
         *,
+        gripper: GripperAdapter | None = None,
         contract=None,
         max_linear_speed_m_s=.25,
         max_angular_speed_rad_s=1.5,
@@ -35,6 +36,7 @@ class ContinuousController:
             if not math.isfinite(value) or value <= 0:
                 raise ValueError("Control period and speed limits must be positive and finite")
         self.adapter = adapter
+        self.gripper = gripper
         self.dt = adapter.dt
         self.tool = {
             "position_m": _position(tool["position_m"]).tolist(),
@@ -54,6 +56,77 @@ class ContinuousController:
         """Read the measured tool center point in the world frame."""
         position, orientation = self._tcp(self.adapter.read_state())
         return position.tolist(), quaternion(orientation)
+
+    def capabilities(self):
+        """Report the common commands supported by this controller."""
+        actions = ["read_tcp_pose", "move_tcp_pose", "move_relative", "rotate_relative", "hold"]
+        if self.gripper is not None:
+            actions.extend(["open_gripper", "close_gripper"])
+        return {
+            "actions": actions,
+            "control_period_s": self.dt,
+            "max_linear_speed_m_s": self.max_linear_speed_m_s,
+            "max_angular_speed_rad_s": self.max_angular_speed_rad_s,
+        }
+
+    def move_relative(self, delta_world_m, *, speed_m_s=.1, motion_context="unknown"):
+        """Translate the current TCP by a model-selected world delta without rotating it."""
+        delta = _position(delta_world_m)
+        position, orientation = self.read_tcp_pose()
+        return self.move_tcp_pose(_position(position) + delta, orientation,
+                                  speed_m_s=speed_m_s, motion_context=motion_context)
+
+    def rotate_relative(self, rotation_vector_world_rad, *, angular_speed_rad_s=.5,
+                        motion_context="unknown"):
+        """Apply a world-axis rotation about the current TCP, keeping its position."""
+        delta = _position(rotation_vector_world_rad)
+        if np.linalg.norm(delta) >= math.pi:
+            raise ValueError("Relative rotation must be under pi radians per command")
+        position, orientation = self.read_tcp_pose()
+        target = Rotation.from_rotvec(delta).as_matrix() @ rotation(orientation)
+        return self.move_tcp_pose(position, quaternion(target),
+                                  angular_speed_rad_s=angular_speed_rad_s,
+                                  motion_context=motion_context)
+
+    def hold(self, seconds):
+        """Hold the measured TCP pose for the requested simulated duration."""
+        if not math.isfinite(seconds) or seconds <= 0:
+            raise ValueError("Hold duration must be positive and finite")
+        ticks = math.ceil(seconds / self.dt)
+        initial = self.adapter.read_state()
+        target_position, target_rotation = self._tcp(initial)
+        zero = (0., 0., 0.)
+        command = CartesianCommand(_position(initial.ee_position_world_m).tolist(),
+                                   quaternion(rotation(initial.ee_quaternion_wxyz)), zero, zero)
+        max_error = max_angle_error = 0.
+        try:
+            for _ in range(ticks):
+                self.adapter.step(command)
+                state = self.adapter.read_state()
+                _, _, error, angle_error = self._errors(state, target_position, target_rotation)
+                if (error > self.contract.endpoint_position_limit_m or
+                        angle_error > self.contract.endpoint_angle_limit_rad):
+                    raise MotionError(f"TCP hold drift {error:.4f} m, {angle_error:.4f} rad")
+                max_error = max(max_error, error)
+                max_angle_error = max(max_angle_error, angle_error)
+        finally:
+            self.adapter.stop_motion()
+        return {"hold_s": ticks * self.dt, "steps": ticks,
+                "maximum_position_error_m": max_error, "maximum_orientation_error_rad": max_angle_error}
+
+    def _set_gripper(self, *, closed):
+        if self.gripper is None:
+            raise NotImplementedError("This adapter has no configured gripper")
+        self.gripper.set_gripper(closed=closed)
+        return {"normalized_opening_per_joint": list(self.adapter.read_state().gripper_opening)}
+
+    def open_gripper(self):
+        """Open the gripper and report its measured opening."""
+        return self._set_gripper(closed=False)
+
+    def close_gripper(self):
+        """Close the gripper and report its measured opening."""
+        return self._set_gripper(closed=True)
 
     def _errors(self, state, position, orientation):
         actual_position, actual_orientation = self._tcp(state)

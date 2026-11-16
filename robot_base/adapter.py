@@ -23,6 +23,10 @@ class CartesianCommand:
     angular_velocity_world_rad_s: Sequence[float]
 
 
+class MotionLimitError(RuntimeError):
+    """The simulator cannot execute the requested command within its limits."""
+
+
 class ArmAdapter(Protocol):
     dt: float
 
@@ -31,7 +35,11 @@ class ArmAdapter(Protocol):
         ...
 
     def step(self, command: CartesianCommand) -> None:
-        """Apply the target and advance one control period."""
+        """Apply the requested target and advance one control period.
+
+        Convert to platform commands and apply limits. Raise MotionLimitError
+        when a limit prevents execution of the requested motion.
+        """
         ...
 
     def stop_motion(self) -> None:
@@ -41,5 +49,8 @@ class ArmAdapter(Protocol):
 
 class GripperAdapter(Protocol):
     def set_gripper(self, *, closed: bool) -> None:
-        """Execute a bounded gripper action and respect platform limits."""
+        """Execute the requested open or close action with the arm held.
+
+        Use the platform's measured limits and report a blocked action.
+        """
         ...
