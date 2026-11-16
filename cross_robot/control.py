@@ -40,6 +40,10 @@ def execute(run, stage, reason, target=None, verdict=None):
     expected = manifest['files'].get('cross_robot/recipes.py')
     if manifest['split'] != 'dev' and recipe_hash != expected:
         raise ValueError('Task recipe changed after launch')
+    if manifest.get('motion_policy')=='continuous':
+        from cross_robot.qualification import runtime_sources
+        snapshot={k:v for k,v in manifest['files'].items() if k.startswith('cross_robot/')}
+        if runtime_sources()!=snapshot:raise ValueError('Runtime source changed after launch; start a fresh episode')
     decision = {'stage': stage, 'measurement_id': mid, 'visual_reason': reason,
         'review_wall_s': time.time()-state['review_started_epoch'], 'recipe_sha256': recipe_hash,
         'image_evidence': {k: {'path': c['rgb'], 'sha256': sha256(c['rgb'])} for k,c in o['cameras'].items()},
@@ -77,6 +81,8 @@ def execute(run, stage, reason, target=None, verdict=None):
     state['decisions'] += 1; state['measurement_id'] = None
     write_json(state_path, state); write_json(output, decision)
     try:
+        motion_context='visually_held' if state['phase']=='holding' else 'empty'
+        if stage=='assess' and verdict in {'empty','lost'}:motion_context='unknown'
         for c in commands:
             op = c['op']
             if op == 'ensure_open':
@@ -86,8 +92,11 @@ def execute(run, stage, reason, target=None, verdict=None):
                 current = api.call('state')
                 position = c['position'] if op == 'pose' else (np.asarray(current['tcp_position_world_m'])+c['delta']).tolist()
                 result = api.call('move_tcp_pose', measurement_id=mid, position_world_m=position,
-                    quaternion_wxyz=c.get('quaternion', current['tcp_quaternion_wxyz']), speed_m_s=c['speed'])
-            elif op == 'close': result = api.call('close_gripper', measurement_id=mid)
+                    quaternion_wxyz=c.get('quaternion', current['tcp_quaternion_wxyz']), speed_m_s=c['speed'],
+                    motion_context=motion_context)
+            elif op == 'close':
+                result = api.call('close_gripper', measurement_id=mid)
+                motion_context='contact_possible'
             elif op == 'hold': result = api.call('hold', measurement_id=mid, seconds=c['seconds'])
             elif op == 'finish': result = api.finish()
             else: raise ValueError('Unknown recipe command')

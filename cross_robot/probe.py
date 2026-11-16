@@ -17,14 +17,14 @@ def probe(run):
     start = api.call('state'); p = np.asarray(start['tcp_position_world_m'])
     q = start['tcp_quaternion_wxyz']
     raised = api.call('move_tcp_pose', measurement_id=mid, position_world_m=(p+[0,0,.03]).tolist(),
-                      quaternion_wxyz=q, speed_m_s=.1)
+                      quaternion_wxyz=q, speed_m_s=.1,motion_context='empty')
     returned = api.call('move_tcp_pose', measurement_id=mid, position_world_m=p.tolist(),
-                        quaternion_wxyz=q, speed_m_s=.1)
+                        quaternion_wxyz=q, speed_m_s=.1,motion_context='empty')
     rotated_q = quaternion(Rotation.from_rotvec([0,0,.15]).as_matrix()@rotation(q))
     rotated = api.call('move_tcp_pose', measurement_id=mid, position_world_m=p.tolist(),
-                       quaternion_wxyz=rotated_q, speed_m_s=.1)
+                       quaternion_wxyz=rotated_q, speed_m_s=.1,motion_context='empty')
     restored = api.call('move_tcp_pose', measurement_id=mid, position_world_m=p.tolist(),
-                        quaternion_wxyz=q, speed_m_s=.1)
+                        quaternion_wxyz=q, speed_m_s=.1,motion_context='empty')
     result = {'scope': 'Own robot, no object contact, before evaluation',
               'open_measured': opened['gripper'], 'closed_measured': closed['gripper'],
               'translation_up': raised, 'translation_return': returned,

@@ -14,6 +14,7 @@ from modular.bridge import TaskBridge
 from modular.trajectory import transit_profile
 from cross_robot.geometry import rotation, quaternion, tcp_from_ee, ee_from_tcp, gripper_state
 from cross_robot.kinematics import analyze_jacobian, LimitAwareIK
+from cross_robot.motion import MotionContract,SmoothGovernor,SettlingMonitor
 
 
 class CrossRobotBridge(TaskBridge):
@@ -55,6 +56,8 @@ class CrossRobotBridge(TaskBridge):
         if not self.robot.is_fixed_base:
             raise ValueError('This adapter requires a fixed base; floating-base generalized coordinates need a separate adapter')
         self.dt = float(self.sim.cfg.dt)
+        self.motion_policy=getattr(args,'motion_policy','continuous')
+        self.motion_contract=MotionContract()
         self.sim.reset(); self.robot.reset()
         mark('first_reset_done')
         self.robot.write_joint_state_to_sim(self.robot.data.default_joint_pos, self.robot.data.default_joint_vel)
@@ -125,6 +128,12 @@ class CrossRobotBridge(TaskBridge):
             self.robot.write_joint_effort_limit_to_sim(limit,joint_ids=s.gripper_joint_ids)
         self.model_data=self.serial_model_data()
         write_json(self.path/'kinematic_model.json',self.model_data)
+        from cross_robot.qualification import runtime_sources
+        source_identity=runtime_sources()
+        source_manifest=self.path/'source_manifest.json'
+        if source_manifest.exists():
+            expected={k:v for k,v in json.loads(source_manifest.read_text())['files'].items() if k.startswith('cross_robot/')}
+            if expected!=source_identity:raise ValueError('Runtime source changed after episode snapshot')
         mark('joint_units_read')
         write_json(self.path/'hardware.json', {
             'robot_spec': asdict(s.robot_spec), 'task': self.task.task_id,
@@ -141,8 +150,23 @@ class CrossRobotBridge(TaskBridge):
             'ee_to_tcp': self.tool, 'tool_sha256': sha256(self.tool_path) if self.tool_path else None,
             'base_position_m': self.robot.data.root_pos_w[0].detach().cpu().tolist(),
             'base_quaternion_wxyz': self.robot.data.root_quat_w[0].detach().cpu().tolist(),
+            'sim_dt':self.dt,'motion_policy':self.motion_policy,'motion_contract':self.motion_contract.to_dict(),
+            'runtime_sources':source_identity,
             'controller': 'world link-origin Jacobian converted from PhysX COM Jacobian; full 6D velocity feedforward; bounded own gravity; original evaluator and tracking thresholds',
         })
+        qualification=getattr(args,'qualification',None)
+        manifest_path=self.path/'source_manifest.json'
+        kind=json.loads(manifest_path.read_text()).get('episode_kind') if manifest_path.exists() else 'calibration'
+        if qualification:
+            from cross_robot.qualification import validate_certificate
+            try:
+                certificate=validate_certificate(qualification,json.loads((self.path/'hardware.json').read_text()),require_grasp=kind=='task')
+                write_json(self.path/'qualification_used.json',certificate)
+            except Exception as exc:
+                write_json(self.path/'qualification_error.json',{'error':str(exc)})
+                raise
+        elif kind=='task' and self.motion_policy=='continuous':
+            raise ValueError('Measured robot qualification required before continuous task execution')
         write_json(self.path/'ready.json', {'robot': args.robot, 'task': args.task,
             'pid': __import__('os').getpid(), 'timeout_sim_s': self.timeout})
         mark('ready')
@@ -370,6 +394,110 @@ class CrossRobotBridge(TaskBridge):
             'stage_meters_per_unit': UsdGeom.GetStageMetersPerUnit(stage)}
 
     def move_tcp_pose(self, args):
+        if self.motion_policy=='legacy_wait':
+            result=self._move_tcp_pose_legacy(args)
+            result['motion_policy']='legacy_wait'
+            return result
+        return self._move_tcp_pose_continuous(args)
+
+    def _move_tcp_pose_continuous(self,args):
+        if args.get('measurement_id') not in self.obs_ids:raise ValueError('Observation required')
+        if self.actions>=200:raise ValueError('Action limit reached')
+        self.actions+=1
+        context=args.get('motion_context','unknown')
+        if context not in {'empty','contact_possible','visually_held','unknown'}:raise ValueError('Unknown motion context')
+        state=self.state()
+        if context=='empty' and not state['gripper']['is_open']:
+            raise ValueError('Empty-motion declaration requires measured open gripper and external empty-scene review')
+        if context=='visually_held':
+            path=self.path/'controller_state.json'
+            controller=json.loads(path.read_text()) if path.exists() else {}
+            if not controller.get('attempts') or controller['attempts'][-1].get('verdict')!='held':
+                raise ValueError('Loaded motion requires recorded visual held assessment')
+        c=self.motion_contract;p0=np.asarray(state['tcp_position_world_m']);p1=vector3(args['position_world_m'],4.)
+        q0=state['tcp_quaternion_wxyz'];q1=args.get('quaternion_wxyz',q0)
+        r0,r1=rotation(q0),rotation(q1)
+        speed=float(args.get('speed_m_s',.25));angular=float(args.get('angular_speed_rad_s',1.))
+        if not .01<=speed<=.25 or not .1<=angular<=1.5:raise ValueError('Invalid speed')
+        distance=float(np.linalg.norm(p1-p0));angle=float(Rotation.from_matrix(r1@r0.T).magnitude())
+        profile=transit_profile(max(distance,angle*speed/angular),speed,self.dt)
+        fractions=np.r_[0.,[row[0] for row in profile]]
+        slerp=Slerp([0,1],Rotation.from_matrix([r0,r1]))
+        governor=SmoothGovernor(self.dt,c);monitor=SettlingMonitor(self.dt,context,c)
+        previous_ep=np.asarray(state['ee_position_world_m']);previous_er=rotation(state['ee_quaternion_wxyz'])
+        phase=0.;samples=[];settling=[];max_error=0.;max_angle=0.;settling_reason=None
+        motion_file=self.path/'motions'/f'action_{self.actions:03}.json'
+        start_elapsed=self.elapsed
+        def errors(actual,p,q):
+            return (float(np.linalg.norm(np.asarray(actual['tcp_position_world_m'])-p)),
+                float(Rotation.from_matrix(rotation(actual['tcp_quaternion_wxyz'])@rotation(q).T).magnitude()))
+        try:
+            maximum_steps=math.ceil(len(profile)/c.minimum_rate)+2
+            for step_index in range(maximum_steps):
+                next_phase=min(float(len(profile)),phase+governor.rate)
+                fraction=float(np.interp(next_phase,np.arange(len(fractions)),fractions))
+                tcp_p=p0+(p1-p0)*fraction;tcp_q=quaternion(slerp(fraction).as_matrix())
+                ep,eq=ee_from_tcp(tcp_p,tcp_q,self.tool)
+                self.target_pos=self.torch.tensor([ep],dtype=self.torch.float32,device=self.sim.device)
+                self.target_quat=self.torch.tensor([eq],dtype=self.torch.float32,device=self.sim.device)
+                velocity=(np.asarray(ep)-previous_ep)/self.dt;previous_ep=np.asarray(ep)
+                angular_velocity=Rotation.from_matrix(rotation(eq)@previous_er.T).as_rotvec()/self.dt;previous_er=rotation(eq)
+                self.commanded_velocity=self.torch.tensor([velocity.tolist()],dtype=self.torch.float32,device=self.sim.device)
+                self.commanded_angular_velocity=self.torch.tensor([angular_velocity.tolist()],dtype=self.torch.float32,device=self.sim.device)
+                self.step(1);actual=self.state();error,angle_error=errors(actual,tcp_p,tcp_q)
+                max_error=max(max_error,error);max_angle=max(max_angle,angle_error)
+                samples.append({'fraction':fraction,'rate_scale':governor.rate,'position_error_m':error,
+                    'orientation_error_rad':angle_error,'actual_tcp_m':actual['tcp_position_world_m']})
+                if error>c.path_position_limit_m:raise RuntimeError(f'TCP continuous tracking error {error:.4f}m exceeds .04m')
+                governor.update(error,angle_error);phase=next_phase
+                if phase>=len(profile)-1e-9:break
+            else:raise RuntimeError('Continuous trajectory step budget exhausted')
+        except Exception as exc:
+            write_json(self.path/'path_failure.json',{'error':str(exc),'start':state,'motion_policy':self.motion_policy,
+                'requested_tcp_position_m':p1.tolist(),'requested_tcp_quaternion_wxyz':q1,'samples':samples,
+                'terminal_kinematics':self.kinematic_diagnostics(),'actual':self.state()})
+            raise
+        finally:
+            self.commanded_velocity=None;self.commanded_angular_velocity=None
+            ids=self.session.arm_joint_ids
+            self.robot.set_joint_velocity_target(self.torch.zeros_like(self.robot.data.joint_pos[:,ids]),joint_ids=ids)
+            self.robot.write_data_to_sim()
+        settle_steps=0
+        for tick in range(math.ceil(c.settle_timeout_s/self.dt)+1):
+            actual=self.state();error,angle_error=errors(actual,p1,q1)
+            ids=self.session.arm_joint_ids
+            utilization=float(self.torch.max(self.torch.abs(self.robot.data.joint_vel[:,ids])/
+                self.robot.data.joint_vel_limits[:,ids].clamp_min(.001)))
+            settling_reason=monitor.update(actual['tcp_position_world_m'],actual['tcp_quaternion_wxyz'],error,angle_error,
+                utilization,actual['gripper']['normalized_opening_per_joint'])
+            settling.append({'step':tick,'position_error_m':error,'orientation_error_rad':angle_error,
+                'maximum_joint_speed_fraction':utilization,'gripper_opening':actual['gripper']['normalized_opening_per_joint']})
+            if settling_reason or tick==math.ceil(c.settle_timeout_s/self.dt):break
+            self.step(1);settle_steps+=1
+        if not settling_reason:settling_reason='settle_budget_exhausted'
+        actual=self.state();error,angle_error=errors(actual,p1,q1)
+        record={'motion_policy':self.motion_policy,'motion_context':context,'contract':c.to_dict(),
+            'nominal_trajectory_s':len(profile)*self.dt,'trajectory_s':len(samples)*self.dt,
+            'settling_s':settle_steps*self.dt,'settling_stop_reason':settling_reason,
+            'object_stability_verified':False,'samples':samples,'settling':settling,
+            'endpoint_error_m':error,'orientation_error_rad':angle_error}
+        write_json(motion_file,record)
+        if error>c.endpoint_position_limit_m or angle_error>c.endpoint_angle_limit_rad:
+            write_json(self.path/'last_motion_failure.json',{'requested_tcp_position_m':p1.tolist(),
+                'requested_tcp_quaternion_wxyz':q1,'actual':actual,'endpoint_error_m':error,
+                'orientation_error_rad':angle_error,'kinematics':self.kinematic_diagnostics(),
+                'motion_policy':self.motion_policy,'settling':settling})
+            raise RuntimeError(f'TCP endpoint position={error:.4f}m orientation={angle_error:.4f}rad')
+        return {'robot':actual,'motion_policy':self.motion_policy,'motion_context':context,
+            'maximum_tcp_tracking_error_m':max_error,'maximum_orientation_tracking_error_rad':max_angle,
+            'endpoint_error_m':error,'orientation_error_rad':angle_error,'feedback_wait_steps':0,
+            'nominal_trajectory_s':len(profile)*self.dt,'trajectory_s':len(samples)*self.dt,
+            'rate_scaled_steps':sum(row['rate_scale']<.999 for row in samples),
+            'minimum_rate_scale':min(row['rate_scale'] for row in samples),
+            'settling_s':settle_steps*self.dt,'settling_stop_reason':settling_reason,
+            'motion_record':str(motion_file),'settling':settling}
+
+    def _move_tcp_pose_legacy(self, args):
         if args.get('measurement_id') not in self.obs_ids: raise ValueError('Observation required')
         if self.actions >= 200: raise ValueError('Action limit reached')
         self.actions += 1
@@ -488,6 +616,7 @@ class CrossRobotBridge(TaskBridge):
                 'arm_dof':len(self.session.arm_joint_ids),'task_pose_dimension':6,
                 'arbitrary_full_pose_structurally_possible':len(self.session.arm_joint_ids)>=6,
                 'fixed_base_required':True,'jacobian_control_reference':'world EE link origin',
+                'motion_policy':self.motion_policy,'motion_contract':self.motion_contract.to_dict(),
                 'actions': ['move_tcp_pose', 'open_gripper', 'close_gripper', 'hold']}
         if op in {'force_push', 'push_relative', 'move_relative', 'move_continuous', 'rotate_tool'}:
             raise ValueError('Use canonical TCP actions in this experiment')
@@ -502,6 +631,8 @@ def main():
     p.add_argument('--tool'); p.add_argument('--budget', type=float)
     p.add_argument('--solver', choices=['dls','limit_aware'], default='dls')
     p.add_argument('--robot-spec')
+    p.add_argument('--motion-policy',choices=['legacy_wait','continuous'],default='continuous')
+    p.add_argument('--qualification')
     AppLauncher.add_app_launcher_args(p); args = p.parse_args()
     from Server.isaaclab_env_module import apply_camera_launch_workarounds
     apply_camera_launch_workarounds(args); launcher = AppLauncher(args)
