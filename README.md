@@ -1,5 +1,7 @@
 # Pipette Code-as-Policy 实验与结论
 
+新 Agent 开发与对比评测从 [AGENTS.md](AGENTS.md) 开始；[任务指南](docs/agent_benchmark/START_HERE.md)、[模块参数手册](docs/agent_benchmark/MODULES.md)、[评测协议](docs/agent_benchmark/EVALUATION.md) 和 [固定提示词](docs/agent_benchmark/PROMPT.md) 说明如何复用现有模块，记录开发回合/用时，并在冻结后测试成功率。该文档入口兼容不同模型，不会自动启动实验。
+
 2026-11-10 剩余任务扩展测试已结束：最初排除“打开离心机盖”和“锥形瓶放轨道摇床”，随后按要求跳过显微镜、不开展烧杯任务（注册表无独立烧杯项）。其余11项共61个已评分开发/验证回合，33个正式新位置回合通过18次，失败保留。见 [分类结论与完整用时](results/generalization_20261110/CONCLUSIONS.md)、[阶段用时](results/generalization_20261110/REPORT.md)、[总审计](results/generalization_20261110/completion_audit.json) 和 [运行说明](generalization/README.md)。完整用时包含代码分析/生成、启动、看图、调试、执行和验证；重启中断等待单列，已有任务仅计本轮复测。
 
 本目录只读使用 `/root/Pipette` 的仿真平台。旧恢复入口的四个活动任务使用冻结v2底层技能：取试管、移液器转移、离心管放天平和培养皿取出；关盖在旧入口保持退役，v1可执行源码已按要求删除。本轮 `generalization/` 为独立扩展入口，重新验证关盖，并适配原Nero机器人从摇床取锥形瓶，其余使用Franka Panda；未验证实体机器人。原始需求保留于 [read.md](read.md)。不训练模型、不调用 VLA、不修改 Pipette 源码或资产。

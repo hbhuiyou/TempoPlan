@@ -1,0 +1,20 @@
+{
+  "checked_at_utc": "2026-11-15T04:42:22.934168+00:00",
+  "scope": "Documentation only; no simulation launched and no model comparison run.",
+  "files": {
+    "AGENTS.md": "34ab2ec2b47c1a2a4cb2e4e883b3bdbc0004df0ca0e8048cff5ee499bff7aa1f",
+    "README.md": "9d50e9d1cf91fef8d6c24163f78a82afb3a5d8df093025bc0b8edb675e63afd5",
+    "docs/agent_benchmark/EVALUATION.md": "7ee978a64f4500d35f14a6f041f738c62388bce41db4cdde8f902cb8a41ce186",
+    "docs/agent_benchmark/MODULES.md": "fb85076a601328048eb983a76716435187e104132b3467591a026b014979f40d",
+    "docs/agent_benchmark/PROMPT.md": "5a01eedf1405cd010bb0e350883ce676327a32dd07d39bd04ccd1b3c7b277f2a",
+    "docs/agent_benchmark/START_HERE.md": "6a7d28673bbcb59308a2a71d9c5709ce6d586a704de0d43c1e04020edc1014e6",
+    "docs/agent_benchmark/experiment.template.json": "0562622f79a41044a942df24bd4c62d3c36a677f2771453e4360833e0abb8680"
+  },
+  "local_markdown_links_checked": 42,
+  "experiment_template_valid_json": true,
+  "frozen_v2_base_13_files_match": true,
+  "cross_robot_16_files_match_existing_qualification": true,
+  "qualification_reference": "results/portable_motion_20261112/pick_up_the_tube/franka_panda/dev_00/continuous_qualify_v1/qualification.json",
+  "documented_api_symbols_checked": true,
+  "limitations": "Documentation and templates are not a universal benchmark launcher or external model connector."
+}
