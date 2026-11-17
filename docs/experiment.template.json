@@ -33,11 +33,19 @@
     "planned_test_count": null,
     "retry_rule": null
   },
+  "case_reference": {
+    "mode": "rolling_completed",
+    "success_weight": 0.9,
+    "failure_weight": 0.1,
+    "initial_case_ids": []
+  },
   "freeze": {
     "source_sha256": {},
     "config_sha256": {},
     "layout_sha256": null,
-    "evaluator_version": null
+    "evaluator_version": null,
+    "allowed_control_modules": [],
+    "online_parameter_rules": {}
   },
   "accounting": {
     "development_started_at": null,

@@ -51,7 +51,7 @@ def policy(session):
 
 ## 开发、冻结和独立测试
 
-先创建实验并记录条件，随后允许开发。用同一个 `policy` 入口进行正式测试，模型应继续根据当前观测计算目标。
+先创建实验并记录条件，随后允许开发。用同一个 `policy` 入口完成整批正式测试。按预先声明的参考范围采用成功与失败案例的 90/10 权重，每轮根据当前观测计算目标和参数，并在冻结的模块范围内选择。参考方式见 [任务开发与独立测试](DEVELOPMENT_AND_TESTING.md#参考回合的-9010-权重)。
 
 ~~~python
 from robot_base.experiment import Experiment, ExperimentSpec, VisualReview
@@ -60,7 +60,12 @@ spec = ExperimentSpec(
     development_layouts=("dev_00",), test_layouts=("test_00", "test_01"),
     original_deadline_s=7.0, development_budget_s=30.0,
     required_verdict="goal_verified", require_gripper=True,
-    condition={"model": "declared-model", "prompt_revision": "v1", "evaluator_revision": "v1"},
+    condition={
+        "model": "declared-model", "prompt_revision": "v1", "evaluator_revision": "v1",
+        "case_reference": {"mode": "rolling_completed", "success_weight": 0.9, "failure_weight": 0.1},
+        "allowed_control_modules": ["move_relative"],
+        "online_parameter_rules": {"delta_world_m": "用当前观测确定"},
+    },
 )
 experiment = Experiment.create(
     "results/run_001", ".", spec,
