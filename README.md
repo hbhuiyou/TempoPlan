@@ -1,6 +1,6 @@
 # Coding Agent Base
 
-面向机器人仿真的二次开发基线。公共层提供 TCP 位姿控制、工具坐标变换、关节限位诊断、RGB-D 定位和回合评分。平台分支负责加载仿真场景、接入机械臂驱动和实现任务评估器。
+面向机器人仿真的二次开发基线。模型通过公共接口读取观测、指定机械臂动作并核对反馈。Base 提供 TCP 控制、RGB-D 定位、组合动作、标定校验和从开发到冻结评测的流程。平台分支负责场景、传感器、机械臂驱动和任务评估器。
 
 ## 本地验证
 
@@ -11,7 +11,7 @@ python -m pip install -r requirements.txt
 python -m unittest discover -s tests -v
 ~~~
 
-测试使用内存中的模拟适配器和合成传感数据，覆盖工具偏移、闭环减速、跟踪保护、收敛、RGB-D 与评分。接入实际仿真器后，再执行平台标定和任务验证。
+测试使用模拟适配器和合成传感数据，覆盖 TCP 控制、观测时效、受限动作反馈、标定、首次成功冻结和独立布局评测。接入实际仿真器后，再执行该平台的标定和任务验证。
 
 ## 项目入口
 
@@ -19,6 +19,7 @@ python -m unittest discover -s tests -v
 |---|---|
 | 接入一个仿真平台并驱动机械臂 | [平台接入指南](docs/PLATFORM_ADAPTER.md) |
 | 开发任务、冻结方案并做独立测试 | [任务开发与测试流程](docs/DEVELOPMENT_AND_TESTING.md) |
+| 使用统一观测、动作和评测接口 | [运行示例](docs/WORKFLOW.md) |
 | 建立一次实验记录 | [实验记录模板](docs/experiment.template.json) |
 | 给其他 AI 的项目入口 | [AGENTS.md](AGENTS.md) |
 | 离线核查目标位姿的 IK | [planning.py](robot_base/planning.py) |

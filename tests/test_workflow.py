@@ -1,0 +1,339 @@
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+import numpy as np
+
+from robot_base.actions import grasp_actions, offset_point, release_actions
+from robot_base.adapter import ArmState, InfrastructureError, MotionLimitError
+from robot_base.controller import ContinuousController
+from robot_base.experiment import Experiment, ExperimentSpec, VisualReview
+from robot_base.perception import point_from_pixel
+from robot_base.qualification import calibrate, verify_qualification
+from robot_base.session import Action, RobotSession
+
+
+TOOL = {"position_m": [0., 0., .1], "quaternion_wxyz": [1., 0., 0., 0.]}
+
+
+class SimulatedPlatform:
+    camera_views = ("inspection",)
+    supports_joint_posture = True
+
+    def __init__(self, dt=1 / 60):
+        self.dt = dt
+        self.infrastructure_failures = set()
+        self.layout_ids = []
+        self.directory = None
+        self.reset_state()
+
+    def reset_state(self):
+        self.position = np.zeros(3)
+        self.quaternion = [1., 0., 0., 0.]
+        self.opening = 1.
+        self.ticks = 0
+        self.commands = []
+        self.frames = 0
+        self.stop_called = False
+        self.limit_x = None
+
+    def reset(self, layout_id, directory):
+        self.layout_ids.append(layout_id)
+        if layout_id in self.infrastructure_failures:
+            self.infrastructure_failures.remove(layout_id)
+            raise InfrastructureError("simulator failed to initialize")
+        self.reset_state()
+        self.directory = directory
+
+    def sim_time_s(self):
+        return self.dt * self.ticks
+
+    def read_state(self):
+        return ArmState(self.position.copy(), self.quaternion, 0., [self.opening])
+
+    def step(self, command):
+        if self.limit_x is not None and command.ee_position_world_m[0] > self.limit_x:
+            raise MotionLimitError("workspace limit")
+        self.commands.append(command)
+        self.position = np.asarray(command.ee_position_world_m)
+        self.quaternion = command.ee_quaternion_wxyz
+        self.ticks += 1
+
+    def stop_motion(self):
+        self.stop_called = True
+
+    def set_gripper(self, *, closed):
+        self.opening = 0. if closed else 1.
+        self.ticks += 1
+
+    def capture(self, views):
+        pixel = np.zeros((5, 5, 3), dtype=np.uint8)
+        if self.directory is not None:
+            path = self.directory / f"frame_{self.frames:03d}.ppm"
+            path.write_bytes(b"P6\n5 5\n255\n" + pixel.tobytes())
+            pixel = path
+            self.frames += 1
+        return {name: {"rgb": pixel, "depth_m": np.ones((5, 5)),
+                       "K": [[2, 0, 2], [0, 2, 2], [0, 0, 1]],
+                       "position_world_m": [0., 0., 0.],
+                       "quat_world_from_optical_wxyz": [1., 0., 0., 0.]}
+                for name in views}
+
+    def read_contacts(self):
+        return [{"sensor": "tool", "force_world_n": [0., 0., 1.]}]
+
+    def apply_force(self, command):
+        self.force_command = command
+        self.ticks += 1
+
+    def evaluate(self):
+        return {"passed": True, "reason": "synthetic evaluator"}
+
+
+class SessionTests(unittest.TestCase):
+    def setUp(self):
+        self.platform = SimulatedPlatform()
+        self.arm = ContinuousController(self.platform, TOOL, gripper=self.platform)
+        self.events = []
+        self.session = RobotSession(self.arm, self.platform, record=self.events.append)
+
+    def test_grounding_returns_current_measurement_and_action_consumes_it(self):
+        obs = self.session.observe(["inspection"])
+        point = point_from_pixel(obs, "inspection", [2, 2])
+        self.assertEqual(point["measurement_id"], obs["measurement_id"])
+        self.assertEqual(point["point_world_m"], [0., 0., 1.])
+        action = Action("move_relative", {"delta_world_m": [.02, 0, 0]})
+        report = self.session.execute(action, measurement_id=point["measurement_id"])
+        self.assertTrue(report["success"])
+        np.testing.assert_allclose(report["end_tcp_pose"]["position_world_m"], [.02, 0, .1])
+        self.assertEqual(report["elapsed_sim_s"], self.platform.sim_time_s())
+        self.assertEqual([row["event"] for row in self.events], ["observation", "action"])
+        with self.assertRaisesRegex(ValueError, "measurement_id"):
+            self.session.execute(action, measurement_id=obs["measurement_id"])
+
+    def test_stale_after_clock_advance_and_observation_must_not_advance_clock(self):
+        obs = self.session.observe()
+        self.platform.ticks += 1
+        with self.assertRaisesRegex(ValueError, "measurement_id"):
+            self.session.execute(Action("hold", {"seconds": .1}), measurement_id=obs["measurement_id"])
+        capture = self.platform.capture
+
+        def advancing_capture(views):
+            self.platform.ticks += 1
+            return capture(views)
+
+        self.platform.capture = advancing_capture
+        with self.assertRaisesRegex(RuntimeError, "advanced simulation"):
+            self.session.observe(["inspection"])
+
+    def test_limit_preserves_partial_pose_and_skips_later_actions(self):
+        self.platform.limit_x = .025
+        obs = self.session.observe()
+        actions = [Action("move_relative", {"delta_world_m": [.05, 0., 0.]}),
+                   Action("close_gripper", {})]
+        reports = self.session.execute_plan(actions, measurement_id=obs["measurement_id"])
+        self.assertEqual(len(reports), 1)
+        report = reports[0]
+        self.assertEqual(report["status"], "motion_limit")
+        self.assertGreater(report["end_tcp_pose"]["position_world_m"][0], 0.)
+        self.assertLessEqual(report["end_tcp_pose"]["position_world_m"][0], .025)
+        self.assertEqual(self.platform.opening, 1.)
+        self.assertTrue(self.platform.stop_called)
+        with self.assertRaisesRegex(RuntimeError, "cannot execute"):
+            self.session.execute(Action("hold", {"seconds": .1}))
+
+    def test_action_deadline_stops_before_next_step_and_does_not_modify_original_arm(self):
+        session = RobotSession(self.arm, self.platform, deadline_sim_s=2.5 * self.platform.dt)
+        obs = session.observe()
+        result = session.execute(Action("hold", {"seconds": 1.}), measurement_id=obs["measurement_id"])
+        self.assertEqual(result["status"], "time_limit")
+        self.assertEqual(self.platform.ticks, 2)
+        self.assertTrue(self.platform.stop_called)
+        self.arm.hold(self.platform.dt)
+        self.assertEqual(self.platform.ticks, 3)
+
+    def test_grasp_sequence_uses_model_waypoints_and_does_not_lift_or_retry(self):
+        target = [.012, -.01, .1]
+        approach = offset_point(target, [0., -1., 0.], .02)
+        plan = grasp_actions(approach_world_m=approach, grasp_world_m=target,
+                             quaternion_wxyz=TOOL["quaternion_wxyz"],
+                             approach_speed_m_s=.08, descent_speed_m_s=.05)
+        obs = self.session.observe()
+        report = self.session.execute_plan(plan, measurement_id=obs["measurement_id"])
+        self.assertEqual([row["action"] for row in report],
+                         ["open_gripper", "move_tcp_pose", "move_tcp_pose", "close_gripper"])
+        np.testing.assert_allclose(report[1]["end_tcp_pose"]["position_world_m"], approach)
+        np.testing.assert_allclose(report[-1]["end_tcp_pose"]["position_world_m"], target)
+        self.assertNotIn("holding_confirmed", report[-1]["details"])
+        with self.assertRaisesRegex(ValueError, "measurement_id"):
+            self.session.execute(Action("close_gripper", {}), measurement_id=obs["measurement_id"])
+        release = release_actions(place_world_m=target, retreat_world_m=[0., -.03, .1],
+                                  quaternion_wxyz=TOOL["quaternion_wxyz"],
+                                  place_speed_m_s=.05, retreat_speed_m_s=.05)
+        obs = self.session.observe()
+        reports = self.session.execute_plan(release, measurement_id=obs["measurement_id"])
+        self.assertEqual([row["action"] for row in reports], ["move_tcp_pose", "open_gripper", "move_tcp_pose"])
+        self.assertTrue(all(row["success"] for row in reports))
+        np.testing.assert_allclose(reports[-1]["end_tcp_pose"]["position_world_m"], [0., -.03, .1])
+
+    def test_optional_force_contact_and_posture_have_explicit_contracts(self):
+        self.assertFalse(self.session.capabilities()["contact_sensing"])
+        self.assertNotIn("apply_force", self.session.capabilities()["actions"])
+        session = RobotSession(self.arm, self.platform, force=self.platform, contacts=self.platform)
+        obs = session.observe(include_contacts=True)
+        self.assertEqual(obs["contacts"][0]["force_world_n"], [0., 0., 1.])
+        force = Action("apply_force", {"direction_world": [0., 3., 0.], "force_n": 1.,
+                                       "max_travel_m": .01, "max_duration_s": .2})
+        result = session.execute(force, measurement_id=obs["measurement_id"])
+        self.assertTrue(result["success"])
+        self.assertEqual(self.platform.force_command.direction_world, [0., 1., 0.])
+        pose = Action("move_tcp_pose", {"position_world_m": [.01, 0, .1],
+                                       "quaternion_wxyz": [1, 0, 0, 0],
+                                       "joint_bounds_rad": {"elbow": [.2, .5]}})
+        obs = session.observe()
+        self.assertTrue(session.execute(pose, measurement_id=obs["measurement_id"])["success"])
+        self.assertTrue(all(command.joint_bounds_rad == (("elbow", .2, .5),)
+                            for command in self.platform.commands))
+
+
+class ExperimentTests(unittest.TestCase):
+    def setUp(self):
+        self.scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(self.scratch.cleanup)
+        self.root = Path(self.scratch.name)
+        self.source = self.root / "frozen_policy.py"
+        self.source.write_text("target = 1\n", encoding="utf-8")
+        self.platform = SimulatedPlatform()
+        self.identity = {"platform": "test", "robot": "arm", "adapter_revision": "1",
+                         "configuration": {"asset": "test-v1"}}
+        self.arm = ContinuousController(self.platform, TOOL, gripper=self.platform)
+        self.qualification = calibrate(
+            self.root / "calibration", self.arm, self.platform, self.identity,
+            translation_world_m=[.01, 0., 0.], rotation_vector_world_rad=[0., 0., .03],
+            speed_m_s=.1, angular_speed_rad_s=.5, position_tolerance_m=.005,
+            orientation_tolerance_rad=.02, gripper=True,
+        )
+        spec = ExperimentSpec(("practice",), ("formal_a", "formal_b"), .5, 1., "goal_verified",
+                              {"model": "test-model", "policy": "frozen"}, max_infrastructure_retries=1,
+                              require_gripper=True)
+        self.experiment = Experiment.create(self.root / "run", self.root, spec,
+                                            source_files=[self.source], qualification=self.qualification)
+
+    def review(self, observe):
+        frame = observe(["inspection"])["cameras"]["inspection"]["rgb"]
+        return VisualReview("goal_verified", (str(frame),), "independent")
+
+    def run_episode(self, phase, layout, policy=None, platform=None, arm=None):
+        def default_policy(session):
+            observation = session.observe(["inspection"])
+            action = Action("move_relative", {"delta_world_m": [.015, 0, 0], "speed_m_s": .2,
+                                              "motion_context": "empty"})
+            self.last_action = session.execute(action, measurement_id=observation["measurement_id"])
+            self.saved_session = session
+
+        return self.experiment.run(phase, layout, arm=arm or self.arm, platform=platform or self.platform,
+                                   identity=self.identity, policy=policy or default_policy, review=self.review)
+
+    def test_calibration_binds_config_and_evidence(self):
+        self.assertTrue(verify_qualification(self.qualification, self.arm, self.identity,
+                                             require_gripper=True)["gripper_passed"])
+        changed = self.identity | {"configuration": {"asset": "test-v2"}}
+        with self.assertRaisesRegex(ValueError, "changed"):
+            verify_qualification(self.qualification, self.arm, changed)
+        self.qualification.with_name("probes.json").write_text("{}", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "evidence"):
+            verify_qualification(self.qualification, self.arm, self.identity)
+
+    def test_development_freezes_then_formal_scores_once_with_evidence(self):
+        with self.assertRaisesRegex(ValueError, "freeze"):
+            self.run_episode("test", "formal_a")
+        self.experiment.pause_development("user pause")
+        with self.assertRaisesRegex(ValueError, "paused"):
+            self.run_episode("development", "practice")
+        self.experiment.resume_development()
+        development = self.run_episode("development", "practice")
+        self.assertTrue(development["score"]["success_within_development_budget"])
+        self.assertEqual((self.root / "run/source_snapshot/frozen_policy.py").read_bytes(),
+                         self.source.read_bytes())
+        with self.assertRaisesRegex(RuntimeError, "ended"):
+            self.saved_session.observe()
+        formal = self.run_episode("test", "formal_a")
+        self.assertTrue(formal["score"]["success_within_original_deadline"])
+        self.assertIn("frame_001.ppm", formal["visual_evidence_sha256"])
+        events = (self.root / "run" / formal["run"] / "events.jsonl").read_text(encoding="utf-8").splitlines()
+        self.assertEqual([json.loads(line)["event"] for line in events], ["observation", "action", "observation"])
+        summary = Experiment(self.root / "run", self.root).summary()
+        self.assertEqual((summary["successes"], summary["scored_tests"], summary["incomplete_tests"]), (1, 1, 1))
+        self.assertEqual(summary["development_rounds"], 1)
+        with self.assertRaisesRegex(ValueError, "already been attempted"):
+            self.run_episode("test", "formal_a")
+
+    def test_declared_infrastructure_retry_and_frozen_tamper(self):
+        self.run_episode("development", "practice")
+        self.platform.infrastructure_failures.add("formal_a")
+        self.assertEqual(self.run_episode("test", "formal_a")["status"], "infrastructure_error")
+        self.assertEqual(self.experiment.summary()["scored_tests"], 0)
+        self.assertEqual(self.run_episode("test", "formal_a")["status"], "completed")
+        self.assertEqual(self.experiment.summary()["infrastructure_failures"], 1)
+        self.source.write_text("target = 2\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Frozen"):
+            self.run_episode("test", "formal_b")
+
+    def test_original_deadline_blocks_long_formal_motion(self):
+        def long_action(session):
+            obs = session.observe()
+            result = session.execute(Action("hold", {"seconds": .7}), measurement_id=obs["measurement_id"])
+            if result["status"] == "time_limit":
+                self.assertLessEqual(result["elapsed_sim_s"], .5 + 1e-9)
+
+        self.assertTrue(self.run_episode("development", "practice", policy=long_action)["score"]
+                        ["success_within_development_budget"])
+        record = self.run_episode("test", "formal_a", policy=long_action)
+        self.assertFalse(record["score"]["success_within_original_deadline"])
+        self.assertLessEqual(record["score"]["elapsed_sim_s"], .5 + 1e-9)
+
+    def test_refuses_an_unfrozen_policy_before_reset(self):
+        self.run_episode("development", "practice")
+
+        def other_policy(session):
+            self.fail("unfrozen policy executed")
+
+        with self.assertRaisesRegex(ValueError, "Policy callable"):
+            self.run_episode("test", "formal_a", policy=other_policy)
+        self.assertEqual(self.platform.layout_ids, ["practice"])
+
+    def test_interrupted_episode_retains_started_attempt(self):
+        def interrupted(session):
+            raise KeyboardInterrupt("interrupted")
+
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_episode("development", "practice", policy=interrupted)
+        with self.assertRaisesRegex(ValueError, "interrupted"):
+            self.run_episode("development", "practice")
+        self.experiment.record_interruption("development", "practice", "simulator confirmed stopped")
+        result = self.run_episode("development", "practice")
+        self.assertEqual(Path(result["run"]).name, "attempt_001")
+        self.assertEqual(self.experiment.summary()["development_rounds"], 2)
+
+    def test_two_simulators_execute_the_same_model_command(self):
+        other_platform = SimulatedPlatform(dt=1 / 40)
+        other_arm = ContinuousController(other_platform, TOOL, gripper=other_platform)
+        other_qualification = calibrate(
+            self.root / "calibration2", other_arm, other_platform, self.identity,
+            translation_world_m=[.01, 0., 0.], rotation_vector_world_rad=[0., 0., .03],
+            speed_m_s=.1, angular_speed_rad_s=.5, position_tolerance_m=.005,
+            orientation_tolerance_rad=.02, gripper=True,
+        )
+        first = self.run_episode("development", "practice")
+        first_action = self.last_action
+        second = Experiment.create(self.root / "run2", self.root,
+                                   ExperimentSpec(("practice",), ("formal_a",), .5, 1., "goal_verified",
+                                                  {"model": "test-model"}, require_gripper=True),
+                                   source_files=[self.source], qualification=other_qualification)
+        self.experiment = second
+        self.run_episode("development", "practice", platform=other_platform, arm=other_arm)
+        self.assertEqual(first_action["requested"], self.last_action["requested"])
+        np.testing.assert_allclose(first_action["end_tcp_pose"]["position_world_m"],
+                                   self.last_action["end_tcp_pose"]["position_world_m"])
+        self.assertTrue(first["score"]["complete"])

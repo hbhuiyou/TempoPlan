@@ -37,6 +37,7 @@ class ContinuousController:
                 raise ValueError("Control period and speed limits must be positive and finite")
         self.adapter = adapter
         self.gripper = gripper
+        self._before_step = None
         self.dt = adapter.dt
         self.tool = {
             "position_m": _position(tool["position_m"]).tolist(),
@@ -67,6 +68,7 @@ class ContinuousController:
             "control_period_s": self.dt,
             "max_linear_speed_m_s": self.max_linear_speed_m_s,
             "max_angular_speed_rad_s": self.max_angular_speed_rad_s,
+            "joint_posture_constraints": bool(getattr(self.adapter, "supports_joint_posture", False)),
         }
 
     def move_relative(self, delta_world_m, *, speed_m_s=.1, motion_context="unknown"):
@@ -101,7 +103,7 @@ class ContinuousController:
         max_error = max_angle_error = 0.
         try:
             for _ in range(ticks):
-                self.adapter.step(command)
+                self._step(command)
                 state = self.adapter.read_state()
                 _, _, error, angle_error = self._errors(state, target_position, target_rotation)
                 if (error > self.contract.endpoint_position_limit_m or
@@ -134,6 +136,11 @@ class ContinuousController:
         angle = float(Rotation.from_matrix(actual_orientation @ orientation.T).magnitude())
         return actual_position, actual_orientation, distance, angle
 
+    def _step(self, command):
+        if self._before_step is not None:
+            self._before_step()
+        self.adapter.step(command)
+
     def move_tcp_pose(
         self,
         position_world_m,
@@ -142,6 +149,7 @@ class ContinuousController:
         speed_m_s=.1,
         angular_speed_rad_s=.5,
         motion_context="unknown",
+        joint_bounds_rad=None,
     ):
         """Move toward a world TCP pose and return measured timing and errors."""
         if not 0 < speed_m_s <= self.max_linear_speed_m_s:
@@ -158,6 +166,15 @@ class ContinuousController:
         start, initial_rotation = self._tcp(initial)
         goal = _position(position_world_m)
         goal_rotation = rotation(quaternion_wxyz)
+        bounds = ()
+        if joint_bounds_rad:
+            if not self.capabilities()["joint_posture_constraints"]:
+                raise NotImplementedError("This adapter does not support joint posture constraints")
+            bounds = tuple((name, float(lower), float(upper))
+                           for name, (lower, upper) in sorted(joint_bounds_rad.items()))
+            for name, lower, upper in bounds:
+                if not name or not math.isfinite(lower) or not math.isfinite(upper) or lower > upper:
+                    raise ValueError("Expected named finite joint bounds in radians")
         distance = float(np.linalg.norm(goal - start))
         angle = float(Rotation.from_matrix(goal_rotation @ initial_rotation.T).magnitude())
         profile = transit_profile(max(distance, angle * speed_m_s / angular_speed_rad_s),
@@ -184,7 +201,7 @@ class ContinuousController:
                 ee_rotation = rotation(ee_quaternion)
                 linear = (np.asarray(ee_position) - prev_position) / self.dt
                 angular = Rotation.from_matrix(ee_rotation @ prev_rotation.T).as_rotvec() / self.dt
-                self.adapter.step(CartesianCommand(ee_position, ee_quaternion, linear, angular))
+                self._step(CartesianCommand(ee_position, ee_quaternion, linear, angular, bounds))
                 state = self.adapter.read_state()
                 _, _, error, angle_error = self._errors(state, target_position, target_rotation)
                 samples.append({"fraction": fraction, "rate_scale": governor.rate,
@@ -200,7 +217,7 @@ class ContinuousController:
 
             ee_position, ee_quaternion = ee_from_tcp(goal, quaternion(goal_rotation), self.tool)
             zero = (0., 0., 0.)
-            hold = CartesianCommand(ee_position, ee_quaternion, zero, zero)
+            hold = CartesianCommand(ee_position, ee_quaternion, zero, zero, bounds)
             max_settle_steps = math.ceil(self.contract.settle_timeout_s / self.dt)
             for tick in range(max_settle_steps + 1):
                 actual_position, actual_rotation, error, angle_error = self._errors(state, goal, goal_rotation)
@@ -212,7 +229,7 @@ class ContinuousController:
                                  "gripper_opening": list(state.gripper_opening)})
                 if reason or tick == max_settle_steps:
                     break
-                self.adapter.step(hold)
+                self._step(hold)
                 state = self.adapter.read_state()
             if error > self.contract.endpoint_position_limit_m or angle_error > self.contract.endpoint_angle_limit_rad:
                 raise MotionError(f"TCP endpoint error {error:.4f} m, {angle_error:.4f} rad")

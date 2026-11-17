@@ -4,12 +4,25 @@ import json
 from pathlib import Path
 import shutil
 
+import numpy as np
+
+
+def json_default(value):
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    if isinstance(value, np.generic):
+        return value.item()
+    if isinstance(value, Path):
+        return str(value)
+    raise TypeError(f"Cannot serialize {type(value).__name__}")
+
 
 def write_json(path, data):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + '.tmp')
-    temporary.write_text(json.dumps(data, indent=2, ensure_ascii=False, allow_nan=False) + '\n', encoding='utf-8')
+    temporary.write_text(json.dumps(data, indent=2, ensure_ascii=False, allow_nan=False,
+                                    default=json_default) + '\n', encoding='utf-8')
     temporary.replace(path)
 
 
@@ -22,7 +35,6 @@ def sha256(path):
 
 
 def load_depth(path):
-    import numpy as np
     path = Path(path)
     if path.suffix == '.gz':
         compressed = path
