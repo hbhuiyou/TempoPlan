@@ -1,9 +1,43 @@
 """Study integrity: held-out scoring and seed reproducibility, no simulation."""
 import unittest
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import patch
+from agent_benchmark import study
 from agent_benchmark.study import TASKS, make_layouts, evaluate_result, wilson
 
 
 class StudyTests(unittest.TestCase):
+    def test_prepare_without_author_results(self):
+        registry = SimpleNamespace(
+            get_task_preset=lambda task: SimpleNamespace(robot_id='franka_panda'),
+            get_task_timeout_seconds=lambda preset: 12)
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root/'controller.py'
+            source.write_text('# frozen code\n')
+            output = root/'independent_agent'
+            with patch.multiple(study, ROOT=root, STUDY=output, QUALIFICATION=None), \
+                 patch.object(study, 'add_pipette'), \
+                 patch.object(study, 'make_layouts', return_value={'placements': []}), \
+                 patch.object(study, 'frozen_files', return_value=[source]), \
+                 patch.dict('sys.modules', {'Data.task_registry': registry}):
+                summary = study.prepare()
+                study.verify_freeze()
+                self.assertEqual(study.prepare()['planned'], summary['planned'])
+            self.assertFalse((root/'results').exists())
+            self.assertEqual(summary['completed'], 0)
+            self.assertEqual(len(summary['tasks']), 9)
+            protocol = json.loads((output/'protocol.json').read_text())
+            self.assertFalse(protocol['historical_results_visible'])
+            self.assertIsNone(protocol['motion_qualification'])
+            self.assertNotIn('first_source_summary_sha256', protocol)
+            self.assertNotIn('recent_ledger_sha256', protocol)
+            for spec in protocol['task_catalog']:
+                self.assertNotIn('successful_development_evidence', spec)
+
     def test_seed0_covers_all_900(self):
         a = make_layouts(); b = make_layouts()
         self.assertEqual(a, b)
