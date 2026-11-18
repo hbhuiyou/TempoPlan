@@ -18,7 +18,7 @@
     "robot_id": null,
     "backend": null,
     "knowledge_condition": "modules_and_recipes",
-    "historical_solutions_visible": true,
+    "historical_solutions_visible": false,
     "demonstration_videos_visible": false,
     "reuse_class": null,
     "module_baseline_sha256": null,
@@ -39,7 +39,9 @@
   },
   "case_reference": {
     "mode": "rolling_completed",
-    "decision_priority": "90/10",
+    "memory_scope": "current_agent_current_experiment",
+    "historical_results_visible": false,
+    "decision_priority": "success_experience_first",
     "success_role": "primary_judgment",
     "failure_role": "risk_review_and_refinement",
     "initial_case_ids": []

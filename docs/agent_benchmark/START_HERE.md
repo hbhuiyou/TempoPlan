@@ -6,6 +6,8 @@
 
 目标是比较不同 Agent 使用同一模块库完成任务的能力。Agent 的工作重点是：理解任务、根据图像选点、理解几何参数、组合已有技能、分析失败、修正任务参数，然后验证泛化。
 
+复现已提供的冻结代码时，可直接使用第 6 节的准备与测试入口。代码发布包含模块、任务配方和配置；复现者自行生成本次运行的观测、分析和结果。
+
 例如“抓试管”应组合：
 
 ```text
@@ -83,15 +85,15 @@ results/agent_benchmark/<experiment_id>/
 
 ### 第三步：检查能力与机械臂适配
 
-读取 `capabilities`、机器人自身状态、工具配置和资格记录。
+读取 `capabilities`、机器人自身状态与工具配置；使用资格记录时核验其来源和匹配情况。
 
 - 位置以米、角度以弧度、四元数按 `w,x,y,z`。
 - 新接口操作 TCP；旧接口多数移动的是手掌参考点。不要混淆。
 - 更换机械臂时提供自身关节、单位、限位、基座、驱动及完整 EE→TCP 变换，不复制另一台臂的增益。
-- 连续 TCP 任务需要与当前硬件和源码匹配的实测资格；`motion_only` 不能授权抓取。
+- 冻结代码测试支持直接运行连续 TCP 任务。`--qualification` 可选；显式提供时会检查硬件、源码和证据，抓取任务要求夹爪检查通过。
 - 自身运动学模型与 IK 可复用，但通过 IK 不代表无碰撞或能抓住。
 
-同一机器人、同一控制版本可以复用有效公共资格，记录来源；资格变化后必须重新验证。公共资格准备与任务开发分开记录，若任务开始后才发现失效，排查时间计入本次开发并单列原因。
+需要检查新环境适配时，可在本地生成运动资格并记录来源。标定与任务开发分别计数，排查耗时按实验计时规则记录。
 
 ### 第四步：根据当前图像计算目标
 
@@ -150,11 +152,10 @@ export PYTHONDONTWRITEBYTECODE=1
   --attempt UNIQUE_ATTEMPT --kind task \
   --solver limit_aware --motion-policy continuous \
   --tool config/cross_robot_tools/franka_panda.json \
-  --qualification results/portable_motion_20261112/pick_up_the_tube/franka_panda/dev_00/continuous_qualify_v1/qualification.json \
   --study results/agent_benchmark/UNIQUE_EXPERIMENT/dev
 ```
 
-历史资格是否仍有效由启动校验决定；失败时按适配手册建立独立标定回合重新生成，不能跳过检查。`cross_robot.run` 启动后会等待 Agent 交互，不会自己抓试管。
+可通过 `--qualification` 指定复现者自己的运动资格。`cross_robot.run` 启动后会等待 Agent 交互，需要实际看图并调用控制接口。
 
 交互分步进行，`RUN` 替换为启动输出的回合目录。CPU 侧使用具有 NumPy、SciPy、Pillow 的 Python；依赖不齐时可用已验证的 Isaac Python。
 
@@ -181,17 +182,21 @@ packet = execute(
 
 `observe()` 返回 `panel/robot/phase`，不直接返回测量 ID；测量 ID 保存在 `controller_state.json`。标准 `execute` 自己处理它，不要从返回值臆造字段。示例中的省略号和中文变量是交互占位，不是可无人值守运行的策略。
 
-## 6. 历史开发结论如何使用
+## 6. 独立记忆与复现入口
 
-历史数值只作背景；不能当作未来 DeepSeek 等模型的测试结果。
+每个 Agent 使用自身本次实验的会话记忆或独立文件记录形成经验。共享源码和任务配方属于共同基线，作者及其他 Agent 的历史结果默认不可见。实验开始时声明记忆保存方式与测试时的更新规则。90/10 表达成功经验优先、失败经验辅助的分析顺序；动作参数由当前观测和冻结规则确定。
 
-| 任务 | 已有证据 | 复用时注意 |
-|---|---|---|
-| 抓试管 | Franka、Nero、xArm7 都有开发成功；连续调速版三臂主回合均在原 7 秒内 | 不代表所有任务已跨臂验证；UR5e 仅通过空载运动资格 |
-| 移液枪放架 | 2026-11-13 重开开发 2 回合、29 分 41 秒；成功回合 20 秒仿真 | 平放在下部白色支撑面，未实现竖直悬挂；超过原 12 秒 |
-| 培养皿放入培养箱 | 历史 6 + 本次 11 = 17 回合，累计 2 小时 4 分 15 秒；成功回合 19.85 秒 | 中层搁板靠入口，手掌留在箱外；超过原 10 秒，不是原限时达标 |
-| 水浴锅开盖 | 尚无完整成功，9 回合后用户暂停 | 辅助函数和示例视频不是已验证成功策略，不恢复历史任务 |
+`agent_benchmark.study` 是共享配方的九任务正式测试入口。`prepare` 从任务注册表生成目录、时限和布局，再冻结当前源码，准备阶段无需作者的开发账本。它不会产生当前 Agent 的开发回合或首次成功证明。比较独立开发能力时，先完成第 4 节的自身开发与冻结流程。
 
-其他曾成功任务包括取移液枪、关闭离心机、取出培养皿、离心管放天平/从天平取走、关闭分光光度计、从摇床取锥形瓶。历史开发与验证口径见 [11 月 10 日记录](../../results/generalization_20261110/summary.json)、[回合审计](../../results/development_rounds_20261112.md)、[近期开发台账](../../results/redevelopment_20261113/development_ledger.json)。
+为每个 Agent 和批次指定独立输出目录，在具备 Isaac Python 与 Pipette 环境的项目根目录执行下面的准备命令。准备阶段冻结提供的代码并生成本次测试布局，全部测试记录写入本次目录。
+
+```bash
+/isaac-sim/python.sh -m agent_benchmark.study prepare \
+  --study results/agent_benchmark/UNIQUE_EXPERIMENT
+/isaac-sim/python.sh -m agent_benchmark.study status \
+  --study results/agent_benchmark/UNIQUE_EXPERIMENT
+```
+
+`prepare` 生成实验文件，`run --task TASK_ID --index INDEX --study ...` 才会启动仿真。测试已提供代码时可以直接进入测试阶段。运行器按原评估器和当前视觉证据评分。`--qualification` 可选，使用时指定复现者在本地生成的资格文件。`close_lid_rerun` 是依赖原始归档的专用历史入口，代码发布的独立测试使用 `agent_benchmark.study`。
 
 已有原始评估器可能返回笼统的 `timeout`：即使 0 次动作、0 秒仿真，主动结束未完成回合也可能得到此标签。分类必须结合动作轨迹、实际时间和异常，不能只看标签推断“因时限中断”。

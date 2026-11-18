@@ -93,8 +93,9 @@ def prepare():
         'created_at': stamp(), 'seed': 0, 'count_per_task': 100, 'planned_total': 100,
         'agent': 'current interactive model session', 'exact_model_deployment_id': None,
         'knowledge_condition': 'successful historical exemplars only; exact seed0 rerun layouts; no historical failures exposed',
-        'exemplar_weights': {'successful': 0.90, 'unsuccessful': 0.10},
-        'weight_note': '90/10 rule retained. Historical failure samples are excluded from exemplar context as explicitly requested; therefore only successful prior cases inform decisions.',
+        'decision_priority': 'success_experience_first',
+        'success_role': 'primary_judgment',
+        'failure_role': 'risk_review_when_available',
         'historical_layout_note': 'Reproduction on the exact canonical seed0 layouts, not unseen generalization. Old records remain intact in the source batch.',
         'phase': 'test_only', 'task_policy_changes_allowed': False,
         'max_grasp_attempts': 2, 'timing_condition': 'original task deadlines',
@@ -128,7 +129,6 @@ def prepare():
                           'status': 'successful',
                           'policy_summary': 'fresh top-view free-edge localization; frozen contact approach; bounded downward close push; inspect, settle if needed, lift and hold'})
     write_json(STUDY/'successful_exemplars.json', {'scope': 'historical successful samples only',
-        'weights': {'successful': 0.90, 'unsuccessful': 0.10},
         'historical_failure_samples_in_context': 0,
         'note': 'Only successful history is provided as reference per user instruction; failed historical cases are not consulted.',
         'exemplars': exemplars})

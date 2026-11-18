@@ -165,8 +165,6 @@ class CrossRobotBridge(TaskBridge):
             except Exception as exc:
                 write_json(self.path/'qualification_error.json',{'error':str(exc)})
                 raise
-        elif kind=='task' and self.motion_policy=='continuous':
-            raise ValueError('Measured robot qualification required before continuous task execution')
         write_json(self.path/'ready.json', {'robot': args.robot, 'task': args.task,
             'pid': __import__('os').getpid(), 'timeout_sim_s': self.timeout})
         mark('ready')

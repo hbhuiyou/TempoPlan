@@ -49,8 +49,6 @@ def prepare():
 def run(args):
     if args.kind=='task' and not args.tool:
         raise ValueError('Task execution requires an explicit EE-to-TCP tool calibration; identity EE reference is calibration-only')
-    if args.kind=='task' and args.motion_policy=='continuous' and not args.qualification:
-        raise ValueError('Continuous task execution requires measured calibration --qualification; qualify a separate empty episode first')
     prepare(); add_pipette()
     from Data.task_registry import get_task_preset, get_task_timeout_seconds
     from cross_robot.robots import enable_experimental_robot

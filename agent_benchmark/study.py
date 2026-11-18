@@ -20,7 +20,7 @@ from ablation.io import write_json, sha256, archive_depths
 from cap.equipment import ROOT, add_pipette
 
 
-STUDY = ROOT / 'results/agent_benchmark/current_model_seed0_100_20261115'
+STUDY = ROOT / 'results/agent_benchmark/frozen_code_test'
 TASKS = [
     ('pick_up_the_tube', '抓取试管', 'tcp'),
     ('pick_up_the_pipette', '抓取并转移移液枪', 'legacy'),
@@ -32,7 +32,7 @@ TASKS = [
     ('place_the_pipette_on_the_pipette_stand', '移液枪放回架子', 'extended_tcp'),
     ('place_the_petri_dish', '培养皿放入培养箱', 'extended_tcp'),
 ]
-QUALIFICATION = ROOT / 'results/portable_motion_20261112/pick_up_the_tube/franka_panda/dev_00/continuous_qualify_v1/qualification.json'
+QUALIFICATION = None
 
 
 def stamp():
@@ -44,7 +44,8 @@ def frozen_files():
     for directory in ['cap', 'ablation', 'modular', 'recovery', 'generalization', 'cross_robot', 'redevelopment', 'agent_benchmark']:
         paths.extend((ROOT/directory).glob('*.py'))
     paths.extend((ROOT/'config/cross_robot_tools').glob('franka_panda.json'))
-    paths.append(QUALIFICATION)
+    if QUALIFICATION is not None:
+        paths.append(QUALIFICATION)
     return sorted(set(paths))
 
 
@@ -71,25 +72,15 @@ def prepare():
     if STUDY.exists():
         verify_freeze()
         return status()
-    from recovery.run import verify_base
-    verify_base()
     add_pipette()
     from Data.task_registry import get_task_preset, get_task_timeout_seconds
-    old = json.loads((ROOT/'results/generalization_20261110/summary.json').read_text())
-    recent = json.loads((ROOT/'results/redevelopment_20261113/development_ledger.json').read_text())
-    successes = {}
-    for item in old['tasks']:
-        successful = [e for e in item.get('episodes', []) if e.get('split') == 'dev' and e.get('success')]
-        if successful:
-            successes[item['task']] = successful[-1]['run']
-    for task, item in recent['tasks'].items():
-        if item.get('first_success'):
-            successes[task] = str(ROOT/item['first_success']['run'])
-    for task, _, _ in TASKS:
-        if task not in successes:
-            raise ValueError('Task lacks completed development: '+task)
+    qualification_path = None
+    if QUALIFICATION is not None:
+        if not QUALIFICATION.is_file():
+            raise FileNotFoundError('Requested qualification does not exist: '+str(QUALIFICATION))
+        qualification_path = str(QUALIFICATION.relative_to(ROOT))
     layouts = make_layouts()
-    # All artifacts are new. Historical ledgers and successful runs are read only.
+    # Task availability comes from the declared catalog and shared modules.
     STUDY.mkdir(parents=True, exist_ok=False)
     write_json(STUDY/'layouts.json', layouts)
     catalog = []
@@ -97,19 +88,21 @@ def prepare():
         preset = get_task_preset(task)
         assert preset.robot_id == 'franka_panda'
         catalog.append({'task': task, 'label': label, 'backend': backend,
-                        'robot': preset.robot_id, 'deadline_sim_s': get_task_timeout_seconds(preset),
-                        'successful_development_evidence': successes[task]})
+                        'robot': preset.robot_id, 'deadline_sim_s': get_task_timeout_seconds(preset)})
     write_json(STUDY/'protocol.json', {
         'created_at': stamp(), 'seed': 0, 'count_per_task': 100, 'planned_total': 900,
         'agent': 'current interactive model session', 'exact_model_deployment_id': None,
         'knowledge_condition': 'existing modules and completed task recipes',
+        'motion_qualification': qualification_path,
+        'historical_results_visible': False,
+        'memory_scope': 'Current agent experiment only; shared modules and recipes are the common baseline.',
         'phase': 'test_only', 'task_policy_changes_allowed': False,
         'max_grasp_attempts': 2, 'timing_condition': 'original task deadlines',
         'task_catalog': catalog,
         'exclusions': ['open_the_water_bath_lid', 'open_the_centrifuge_lid',
                        'place_the_conical_flask_on_the_orbital_shaker',
                        'grasp_erlenmeyer_flask_from_orbital_shaker', 'microscope_observation', 'beaker_tasks'],
-        'scope_note': 'Current nine successful in-scope tasks; historical excluded shaker is not re-enabled.',
+        'scope_note': 'Nine declared tasks using shared recipes; preparation does not certify this agent has completed development.',
         'visual_review': 'Current model actually views images. No independent second reviewer is available; results are self_reviewed/provisional.',
         'fixed_views': ['top', 'main'],
         'observer_repositioning': 'Only completed Petri strategy may move its main observer using current RGB-D anchors.',
@@ -117,8 +110,6 @@ def prepare():
         'randomness': 'Layout RNG seed0; Python/NumPy/Torch initialization seed0. GPU physics not claimed bitwise deterministic.',
         'infrastructure': 'Pre-evaluation startup failures do not count toward100. After evaluation, interruption requires evidence and separate exclusion record.',
         'layout_manifest_sha256': sha256(STUDY/'layouts.json'),
-        'first_source_summary_sha256': sha256(ROOT/'results/generalization_20261110/summary.json'),
-        'recent_ledger_sha256': sha256(ROOT/'results/redevelopment_20261113/development_ledger.json'),
     })
     sources = {}
     for source in frozen_files():
@@ -196,7 +187,9 @@ def run(task, index):
     if any(e['status'] in {'launching', 'running'} for e in previous):
         raise ValueError('An existing launch must be reconciled before retry')
     gpu = gpu_preflight()
-    catalog = json.loads((STUDY/'protocol.json').read_text())['task_catalog']
+    protocol = json.loads((STUDY/'protocol.json').read_text())
+    catalog = protocol['task_catalog']
+    qualification_path = protocol.get('motion_qualification')
     spec = next(s for s in catalog if s['task'] == task)
     folder = STUDY/'test'/task/layout/f'run_{len(previous):02}'
     folder.mkdir(parents=True, exist_ok=False)
@@ -220,7 +213,9 @@ def run(task, index):
         '--run', str(folder), '--task', task, '--layout', layout, '--layouts', str(STUDY/'layouts.json'),
         '--budget', str(spec['deadline_sim_s']), '--backend', spec['backend'], '--seed', '0',
         '--robot', 'franka_panda', '--solver', 'limit_aware', '--motion-policy', 'continuous',
-        '--tool', str(ROOT/'config/cross_robot_tools/franka_panda.json'), '--qualification', str(QUALIFICATION)]
+        '--tool', str(ROOT/'config/cross_robot_tools/franka_panda.json')]
+    if qualification_path:
+        command += ['--qualification', str(ROOT/qualification_path)]
     process = None
     started = time.monotonic()
     with (folder/'simulator.log').open('w') as log:
@@ -296,7 +291,7 @@ def status():
                'complete': all(r['completed'] == 100 for r in rows)}
     write_json(STUDY/'summary.json', summary)
     text = ['# 当前模型：每任务100回合、种子0', '',
-            '仅测试已开发成功的9项；按原任务限时。最终视觉由当前模型审核，尚无独立第二审核器。', '',
+            '测试声明的9项共享配方；按原任务限时。准备阶段不核定当前 Agent 的开发成功。最终视觉由当前模型审核，尚无独立第二审核器。', '',
             '| 任务 | 已完成/计划 | 成功 | 当前成功率 |', '|---|---:|---:|---:|']
     for r in rows:
         rate = f"{r['success_rate']:.1%}" if r['success_rate'] is not None else '未测'
@@ -308,11 +303,18 @@ def status():
 
 
 def main():
+    global STUDY, QUALIFICATION
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('operation', choices=['prepare', 'run', 'status', 'preflight'])
     parser.add_argument('--task', choices=[t for t, _, _ in TASKS])
     parser.add_argument('--index', type=int)
+    parser.add_argument('--study', type=Path, default=STUDY,
+                        help='Independent output directory for this agent and experiment')
+    parser.add_argument('--qualification', type=Path, default=QUALIFICATION,
+                        help='Optional motion qualification generated in the reproducer environment')
     args = parser.parse_args()
+    STUDY = args.study.resolve()
+    QUALIFICATION = args.qualification.resolve() if args.qualification else None
     if args.operation == 'prepare': result = prepare()
     elif args.operation == 'preflight': result = gpu_preflight()
     elif args.operation == 'status': result = status()
