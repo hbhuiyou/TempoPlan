@@ -35,8 +35,9 @@
   },
   "case_reference": {
     "mode": "rolling_completed",
-    "success_weight": 0.9,
-    "failure_weight": 0.1,
+    "decision_priority": "90/10",
+    "success_role": "primary_judgment",
+    "failure_role": "risk_review_and_refinement",
     "initial_case_ids": []
   },
   "freeze": {
