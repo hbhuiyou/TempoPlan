@@ -58,7 +58,7 @@ from robot_base.experiment import Experiment, ExperimentSpec, VisualReview
 
 spec = ExperimentSpec(
     development_layouts=("dev_00",), test_layouts=("test_00", "test_01"),
-    original_deadline_s=7.0, development_budget_s=30.0,
+    original_deadline_s=7.0, development_budget_s=7.0,
     required_verdict="goal_verified", require_gripper=True,
     condition={
         "model": "declared-model", "prompt_revision": "v1", "evaluator_revision": "v1",
@@ -84,7 +84,7 @@ def review(observe):
 
 parameters = dict(arm=arm, platform=adapter, identity=identity, policy=policy, review=review)
 development = experiment.run("development", "dev_00", **parameters)
-if development.get("score", {}).get("success_within_development_budget"):
+if development.get("score", {}).get("success_within_original_deadline"):
     for layout_id in spec.test_layouts:
         experiment.run("test", layout_id, **parameters)
 print(experiment.summary())

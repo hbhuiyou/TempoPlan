@@ -214,7 +214,7 @@ class ExperimentTests(unittest.TestCase):
             speed_m_s=.1, angular_speed_rad_s=.5, position_tolerance_m=.005,
             orientation_tolerance_rad=.02, gripper=True,
         )
-        spec = ExperimentSpec(("practice",), ("formal_a", "formal_b"), .5, 1., "goal_verified",
+        spec = ExperimentSpec(("practice",), ("formal_a", "formal_b"), .5, .5, "goal_verified",
                               {"model": "test-model", "policy": "frozen"}, max_infrastructure_retries=1,
                               require_gripper=True)
         self.experiment = Experiment.create(self.root / "run", self.root, spec,
@@ -280,16 +280,17 @@ class ExperimentTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Frozen"):
             self.run_episode("test", "formal_b")
 
-    def test_original_deadline_blocks_long_formal_motion(self):
+    def test_original_deadline_blocks_long_development_motion(self):
         def long_action(session):
             obs = session.observe()
             result = session.execute(Action("hold", {"seconds": .7}), measurement_id=obs["measurement_id"])
             if result["status"] == "time_limit":
                 self.assertLessEqual(result["elapsed_sim_s"], .5 + 1e-9)
 
-        self.assertTrue(self.run_episode("development", "practice", policy=long_action)["score"]
-                        ["success_within_development_budget"])
-        record = self.run_episode("test", "formal_a", policy=long_action)
+        record = self.run_episode("development", "practice", policy=long_action)
+        self.assertFalse(record["score"]["success_within_development_budget"])
+        self.assertIsNone(self.experiment.summary()["first_success"])
+        self.assertFalse((self.root / "run/freeze.json").exists())
         self.assertFalse(record["score"]["success_within_original_deadline"])
         self.assertLessEqual(record["score"]["elapsed_sim_s"], .5 + 1e-9)
 
@@ -328,7 +329,7 @@ class ExperimentTests(unittest.TestCase):
         first = self.run_episode("development", "practice")
         first_action = self.last_action
         second = Experiment.create(self.root / "run2", self.root,
-                                   ExperimentSpec(("practice",), ("formal_a",), .5, 1., "goal_verified",
+                                   ExperimentSpec(("practice",), ("formal_a",), .5, .5, "goal_verified",
                                                   {"model": "test-model"}, require_gripper=True),
                                    source_files=[self.source], qualification=other_qualification)
         self.experiment = second
