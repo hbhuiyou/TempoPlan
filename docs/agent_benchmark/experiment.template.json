@@ -37,6 +37,13 @@
     "visual_review_prompt_sha256": null,
     "compute_description": null
   },
+  "case_reference": {
+    "mode": "rolling_completed",
+    "decision_priority": "90/10",
+    "success_role": "primary_judgment",
+    "failure_role": "risk_review_and_refinement",
+    "initial_case_ids": []
+  },
   "protocol": {
     "development_budget_sim_s": 30,
     "development_wall_limit_s": 7200,
