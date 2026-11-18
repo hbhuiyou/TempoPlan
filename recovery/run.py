@@ -55,6 +55,9 @@ def prepare():
 
 def run(task,layout,tag='recovery_round1'):
     if task not in TASKS:raise ValueError('Task is not in the active four-task study')
+    add_pipette()
+    from Data.task_registry import get_task_preset, get_task_timeout_seconds
+    original = get_task_timeout_seconds(get_task_preset(task))
     base=verify_base();row=next(r for r in json.loads(CONFIG.read_text())['placements'] if r['task']==task and r['id']==layout)
     folder=inside(ROOT/'results'/tag/task/layout);folder.mkdir(parents=True,exist_ok=False)
     overlay={p:sha256(ROOT/p) for p in OVERLAY_FILES}
@@ -62,13 +65,13 @@ def run(task,layout,tag='recovery_round1'):
         target=folder/'source_snapshot'/p;target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(ROOT/p,target)
     write_json(folder/'source_manifest.json',{'task':task,'layout':layout,'split':'pilot','condition':row['condition'],
         'base_release':BASE,'base_files':base,'overlay_files':overlay,'layouts_sha256':sha256(CONFIG),
-        'original_timeout_sim_s':TIMEOUTS[task],'recovery_budget_sim_s':30,'max_attempts':2,
+        'original_timeout_sim_s':original,'recovery_budget_sim_s':original,'max_attempts':2,
         'development_pilot_not_frozen_generalization_test':True,'physics_pauses_for_model':True})
     env=dict(os.environ,PYTHONPATH=str(ROOT),PYTHONDONTWRITEBYTECODE='1')
     preflight(folder/'environment.json');started=time.monotonic()
     with (folder/'simulator.log').open('w') as log:
         server=subprocess.Popen(['/isaac-sim/python.sh','-u','-m','recovery.bridge','--headless','--run',str(folder),
-            '--task',task,'--layout',layout,'--layouts',str(CONFIG),'--budget','30'],cwd=ROOT,env=env,
+            '--task',task,'--layout',layout,'--layouts',str(CONFIG),'--budget',str(original)],cwd=ROOT,env=env,
             stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
         try:
             while not (folder/'ready.json').exists():
@@ -84,10 +87,12 @@ def run(task,layout,tag='recovery_round1'):
             deadline=json.loads((folder/'private/original_deadline.json').read_text())
             error=(folder/'controller_error.json').exists()
             result.update(base_release=BASE,layout=layout,condition=row['condition'],wall_seconds=time.monotonic()-started,
-                original_timeout_sim_s=TIMEOUTS[task],recovery_budget_sim_s=30,
+                original_timeout_sim_s=original,recovery_budget_sim_s=original,
                 original_deadline_success=bool(deadline['success'] and not deadline['action_error']),
                 protocol='recovery_round1')
             if error:result.update(success=False,reason='controller_execution_error')
+            if result['elapsed_sim_s'] > original+1e-6:
+                result.update(success=False,reason='original_deadline_exceeded')
             write_json(folder/'result.json',result)
             print(json.dumps({k:v for k,v in result.items() if k!='metrics'}),flush=True)
         except Exception as exc:

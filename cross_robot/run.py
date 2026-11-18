@@ -37,7 +37,7 @@ def prepare():
     write_json(STUDY/'protocol.json', {'tasks': TASKS, 'robots': ROBOTS,
         'planned_formal_per_condition': 60, 'conditions': ['direct', 'adapted'],
         'max_grasp_attempts': 2, 'formal_original_timeouts_s': {TASKS[0]: 7, TASKS[1]: 10},
-        'development_budget_s': 30, 'fixed_views': ['top', 'main'],
+        'development_budget_rule': 'platform_task_deadline', 'fixed_views': ['top', 'main'],
         'task_program_frozen_before_direct': True, 'target_grounding': 'Actual model-reviewed RGB + measured depth',
         'no_privileged_object_truth_to_controller': True,
         'unreachable_failures_in_denominator': True, 'placement_requires_release_and_stability': True,
@@ -57,7 +57,7 @@ def run(args):
     args.robot=get_robot_spec(args.robot).robot_id
     row = next(r for r in json.loads(LAYOUTS.read_text())['placements']
                if r['task'] == args.task and r['id'] == args.layout)
-    budget = 30 if row['split'] == 'dev' else get_task_timeout_seconds(get_task_preset(args.task))
+    budget = get_task_timeout_seconds(get_task_preset(args.task))
     study=Path(args.study).resolve() if args.study else STUDY
     if not study.is_relative_to(ROOT):raise ValueError('Study output must stay inside project')
     folder = study/args.task/args.robot/args.layout/args.attempt

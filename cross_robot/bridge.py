@@ -94,7 +94,9 @@ class CrossRobotBridge(TaskBridge):
         self.wrist_enabled = False; self.commanded_force = None; self.commanded_velocity = None
         self.commanded_angular_velocity = None
         self.original_timeout = get_task_timeout_seconds(self.task)
-        self.timeout = float(args.budget or self.original_timeout)
+        if args.budget is not None and not math.isclose(float(args.budget), self.original_timeout, rel_tol=0, abs_tol=1e-8):
+            raise ValueError('Task budget must equal the platform original deadline')
+        self.timeout = self.original_timeout
         self.hand_view = XFormPrim(self.own_body_prim_path(self.robot.body_names[s.ee_body_id]),
             name='cross_robot_ee', reset_xform_properties=False)
         mark('ee_view_created')

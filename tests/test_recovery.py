@@ -3,6 +3,8 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+from types import SimpleNamespace
+from recovery.bridge import RecoveryBridge
 import numpy as np
 from cap.equipment import ROOT
 from recovery.control import execute, predict_target, validate_phase
@@ -12,7 +14,7 @@ from recovery.run import verify_base, TASKS
 class RecoveryContracts(unittest.TestCase):
     def setup_run(self,folder):
         run=Path(folder)
-        (run/'source_manifest.json').write_text(json.dumps({'recovery_budget_sim_s':30}))
+        (run/'source_manifest.json').write_text(json.dumps({'original_timeout_sim_s':12,'recovery_budget_sim_s':12}))
         (run/'planner_state.json').write_text(json.dumps({'measurement_id':'obs_0','views':['top','main'],
             'landmarks':{},'observation':{'robot':{'elapsed_sim_s':4},'measurement_id':'obs_0'}}))
         state={'phase':'pending_verification','attempts':[{'number':1,'grasp_args':{'point_world_m':[.5,0,1]}}],
@@ -76,6 +78,15 @@ class RecoveryContracts(unittest.TestCase):
         planner={'measurement_id':'fresh','landmarks':{'old':{'measurement_id':'old','point_world_m':[.5,0,1]}}}
         with self.assertRaisesRegex(ValueError,'Relocalize'):
             predict_target(planner,[{'skill':'grasp','args':{'point_world_m':{'anchor':'old'}}}])
+
+    def test_recovery_budget_cannot_extend_platform_deadline(self):
+        def initialize(bridge, args):
+            bridge.timeout = 12.
+        with patch('modular.bridge.TaskBridge.__init__', initialize):
+            self.assertEqual(RecoveryBridge(SimpleNamespace(budget=None)).timeout, 12)
+            self.assertEqual(RecoveryBridge(SimpleNamespace(budget=12)).timeout, 12)
+            with self.assertRaisesRegex(ValueError, 'platform original deadline'):
+                RecoveryBridge(SimpleNamespace(budget=30))
 
     def test_v2_executor_is_exact_and_closing_is_inactive(self):
         self.assertTrue(verify_base())

@@ -59,7 +59,7 @@ def run(args):
     epoch=time.time();original=get_task_timeout_seconds(preset)
     write_json(folder/'source_manifest.json',{'task':args.task,'robot':preset.robot_id,'split':'dev',
         'episode_kind':'inspection' if inspection else 'task','motion_policy':'continuous','files':hashes,'frozen_v2':base,
-        'budget_sim_s':30,'original_timeout_sim_s':original,'started_epoch':epoch,
+        'budget_sim_s':original,'original_timeout_sim_s':original,'started_epoch':epoch,
         'layouts_sha256':sha256(LAYOUTS),'qualification':str(QUALIFICATION),
         'new_batch_prior_task_data_excluded':args.task==TASKS[0]})
     ledger=json.loads(LEDGER.read_text())
@@ -69,7 +69,7 @@ def run(args):
     env=dict(os.environ,PYTHONPATH=str(ROOT),PYTHONDONTWRITEBYTECODE='1',OPENBLAS_NUM_THREADS='1',OMP_NUM_THREADS='1')
     cmd=['/isaac-sim/python.sh','-u','-m','redevelopment.bridge','--headless','--run',str(folder),
          '--task',args.task,'--robot',preset.robot_id,'--layout','dev_00','--layouts',str(LAYOUTS),
-         '--budget','30','--tool',str(ROOT/'config/cross_robot_tools/franka_panda.json'),
+         '--budget',str(original),'--tool',str(ROOT/'config/cross_robot_tools/franka_panda.json'),
          '--solver','limit_aware','--motion-policy','continuous','--qualification',str(QUALIFICATION)]
     if inspection:cmd.append('--inspection')
     if getattr(args,'contacts',False):cmd.append('--contacts')
@@ -98,10 +98,10 @@ def run(args):
             native=json.loads((folder/'private/evaluation.json').read_text())
             proof=json.loads((folder/'visual_completion.json').read_text()) if (folder/'visual_completion.json').exists() else {}
             required='lid_removed_and_held' if args.task==TASKS[2] else 'released_and_stable'
-            passed=bool(not inspection and native['success'] and not native.get('action_error') and proof.get('verdict')==required)
+            passed=bool(not inspection and native['success'] and not native.get('action_error') and proof.get('verdict')==required and native['elapsed_sim_s']<=original+1e-6)
             end=time.time();result={**native,'native_success':native['success'],'success':passed,
                 'visual_verdict':proof.get('verdict','missing'),'task':args.task,'development':True,
-                'original_timeout_sim_s':original,'development_budget_sim_s':30,
+                'original_timeout_sim_s':original,'development_budget_sim_s':original,
                 'original_deadline_met':native['elapsed_sim_s']<=original,'finished_epoch':end,
                 'finished_utc':stamp(end)}
             result['inspection_only']=inspection

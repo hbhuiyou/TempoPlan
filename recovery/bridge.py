@@ -1,5 +1,6 @@
-"""Unchanged v2 robot execution; explicit 30-second recovery protocol wrapper."""
+"""Unchanged v2 robot execution; original-deadline recovery protocol wrapper."""
 import argparse
+import math
 from dataclasses import asdict
 from ablation.io import write_json
 from modular.bridge import TaskBridge
@@ -11,7 +12,10 @@ class RecoveryBridge(TaskBridge):
     def __init__(self,args):
         super().__init__(args)
         self.original_timeout = self.timeout
-        self.timeout = float(args.budget)
+        requested = getattr(args, 'budget', None)
+        if requested is not None and not math.isclose(float(requested), self.original_timeout, rel_tol=0, abs_tol=1e-8):
+            raise ValueError('Task budget must equal the platform original deadline')
+        self.timeout = self.original_timeout
         self.deadline_snapshot = None
 
     def step(self,n):
@@ -41,9 +45,8 @@ def main():
     from isaaclab.app import AppLauncher
     p=argparse.ArgumentParser()
     for name in ['run','task','layout','layouts']:p.add_argument('--'+name,required=True)
-    p.add_argument('--budget',type=float,default=30.)
+    p.add_argument('--budget',type=float,help='Must match the platform task deadline')
     AppLauncher.add_app_launcher_args(p);args=p.parse_args()
-    if not 7<=args.budget<=30:raise ValueError('Pilot budget must be 7..30 seconds')
     from Server.isaaclab_env_module import apply_camera_launch_workarounds
     apply_camera_launch_workarounds(args);launcher=AppLauncher(args)
     try:RecoveryBridge(args).serve()

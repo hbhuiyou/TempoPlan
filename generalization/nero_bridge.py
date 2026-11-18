@@ -94,7 +94,10 @@ class NeroBridge(RecoveryBridge):
             ik_params={'lambda_val':.05}),1,self.sim.device)
         self.obs_ids=set();self.closed=False;self.actions=0;self.action_error=False;self.wrist_enabled=False
         self.commanded_force=None;self.commanded_velocity=None
-        self.original_timeout=get_task_timeout_seconds(self.task);self.timeout=float(args.budget);self.deadline_snapshot=None
+        self.original_timeout=get_task_timeout_seconds(self.task)
+        if args.budget is not None and not np.isclose(float(args.budget), self.original_timeout, rtol=0, atol=1e-8):
+            raise ValueError('Task budget must equal the platform original deadline')
+        self.timeout=self.original_timeout;self.deadline_snapshot=None
         self.hand_view=XFormPrim(self.task.robot_prim_path+'/'+self.robot.body_names[s.ee_body_id],
             name='nero_hand_render_check',reset_xform_properties=False)
         self.camera_views={spec.name:XFormPrim(spec.prim_path,name='nero_'+spec.name,
@@ -160,9 +163,8 @@ def main():
     from isaaclab.app import AppLauncher
     p=argparse.ArgumentParser()
     for name in ['run','task','layout','layouts']:p.add_argument('--'+name,required=True)
-    p.add_argument('--budget',type=float,default=30.);p.add_argument('--hardware-only',action='store_true')
+    p.add_argument('--budget',type=float);p.add_argument('--hardware-only',action='store_true')
     AppLauncher.add_app_launcher_args(p);args=p.parse_args()
-    if not 7<=args.budget<=30:raise ValueError('Budget must be 7..30 seconds')
     from Server.isaaclab_env_module import apply_camera_launch_workarounds
     apply_camera_launch_workarounds(args);launcher=AppLauncher(args)
     try:

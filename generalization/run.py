@@ -48,7 +48,7 @@ def run(task,layout,attempt):
     if preset.robot_id not in {'franka_panda','nero_gripper_d435'}:raise ValueError('Hardware adapter required')
     row=next(r for r in json.loads(config.read_text())['placements'] if r['id']==layout)
     if task=='microscope_observation':raise ValueError('No original evaluator; observation-only validation requires a separate protocol')
-    original=get_task_timeout_seconds(preset);budget=30. if row['split']=='dev' else original
+    original=get_task_timeout_seconds(preset);budget=original
     folder=inside(STUDY/task/layout/attempt);folder.mkdir(parents=True,exist_ok=False)
     files=BASE_FILES+['modular/programs.py','recovery/bridge.py','recovery/control.py','generalization/run.py','generalization/act.py',
                      'generalization/programs.py','generalization/timing.py','generalization/alignment.py','generalization/pipette_transfer.py','generalization/observe.py']

@@ -75,7 +75,9 @@ def execute(run, decision):
     run = inside(run); state = load_state(run)
     planner = json.loads((run/'planner_state.json').read_text())
     phase = decision['phase']; validate_phase(state,phase,decision)
-    remaining=json.loads((run/'source_manifest.json').read_text())['recovery_budget_sim_s']-planner['observation']['robot']['elapsed_sim_s']
+    manifest=json.loads((run/'source_manifest.json').read_text())
+    budget=manifest.get('original_timeout_sim_s', manifest['recovery_budget_sim_s'])
+    remaining=budget-planner['observation']['robot']['elapsed_sim_s']
     steps = decision.get('steps',[])
     event = {'phase':phase,'measurement_id':decision['measurement_id'],
              'visual_reason':decision['visual_reason'],'sim_s':planner['observation']['robot']['elapsed_sim_s']}

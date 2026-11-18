@@ -47,12 +47,13 @@
     "initial_case_ids": []
   },
   "protocol": {
-    "development_budget_sim_s": 30,
+    "development_budget_sim_s": null,
     "development_wall_limit_s": 7200,
     "development_round_limit": 20,
     "original_task_deadline_sim_s": null,
     "test_budget_sim_s": null,
     "test_budget_rule": "original_task_deadline",
+    "development_budget_rule": "original_task_deadline",
     "max_grasp_attempts_per_episode": 2,
     "formal_test_count": 10,
     "test_layout_manifest": null,

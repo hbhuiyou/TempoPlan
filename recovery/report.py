@@ -47,7 +47,7 @@ def audit(run):
     assert result['success']==(official['success'] and not (run/'controller_error.json').exists())
     assert result['original_deadline_success']==bool(deadline['success'] and not deadline['action_error'])
     assert deadline['elapsed_sim_s']<=min(result['elapsed_sim_s'],result['original_timeout_sim_s'])+1/60+1e-6
-    assert result['elapsed_sim_s']<=30+1e-6
+    assert result['elapsed_sim_s']<=result['recovery_budget_sim_s']+1e-6
     tracked=[run/'result.json',run/'source_manifest.json',run/'recovery_state.json',run/'skills.jsonl',
              run/'private/evaluation.json',run/'private/original_deadline.json']+sorted((run/'decisions').glob('*.json'))
     digests={str(p.relative_to(run)):sha256(p) for p in tracked}
@@ -141,7 +141,7 @@ def main(do_prune=False):
         'grounding_recomputations':sum(a['grounding_recomputations'] for a in audits),
         'pipette_inventory_unchanged':True,'inventory_files':len(read(OUT/'pipette_before.json')),
         'overlay_hashes_identical_across_episodes':all(read(p/'source_manifest.json')['overlay_files']==read(folders[0]/'source_manifest.json')['overlay_files'] for p in folders),
-        'budget_sim_s':30,'not_comparable_to_previous_frozen_first_attempt_rates':True,
+        'budget_rule':'platform_task_deadline','not_comparable_to_previous_frozen_first_attempt_rates':True,
         'visual_verdict_provider':'current model session, not an unattended visual classifier',
         'episodes':episodes}
     write_json(OUT/'analysis.json',analysis)
@@ -157,7 +157,7 @@ def main(do_prune=False):
         text.append(f"| {name} | {'是' if r['success'] else '否'} | {r['attempts_started']} | {r['sim_s']:.3f} | {'是' if r['strict_original_success'] else '否'} |")
     text+=['','四个自然回合中，试管成功；移液器在接近阶段不收敛，天平在盘面上方接近阶段不收敛，培养皿退出时终点误差 3.76 cm 且丢失夹持。这些执行异常保留为失败，没有清除错误或重置评估器后强行继续。', '',
         '受控验证明确向首个抓取目标添加横向偏移：第一次夹爪闭合但试管未随动，模型根据实际图像判为空抓；程序自动退离并张爪，新图像重新定位后第二次夹取成功。该回合用于验证恢复流程可执行，不计入自然成功率，也不能据此声称自然空抓恢复率为 100%。', '',
-        '本轮每回合预算明确扩展为 30 秒，并保存原时限处的评估快照。受控验证在原 7 秒快照已满足任务条件，但完整回合结束于 7.117 秒，因此“原时限内结束且成功”仍记否。首次抓取成功、最终任务成功、时限快照达标和在原时限内结束分别记录。', '',
+        '当前执行入口统一采用各任务原始时限，并保存截止评估快照。以下历史回合按其原始记录审计。受控验证在原 7 秒快照已满足任务条件，但完整回合结束于 7.117 秒，因此“原时限内结束且成功”仍记否。首次抓取成功、最终任务成功、时限快照达标和在原时限内结束分别记录。', '',
         '四个自然回合中三个曾被视觉确认持有物体，但只有一个完成整个任务；夹取成功不等于搬运或放置成功。本轮没有自然空抓后重试的样本，无法估计自然恢复成功率。这里是五回合开发验证，没有配对单次组，不与旧位置、旧时限的成功率直接比较。', '',
         '恢复状态机：尝试 → 必须视觉验证 → 持有则继续；空抓或丢失且仍有预算时自动退离张爪 → 新观测定位 → 修正目标或姿态后再试。最多两次抓取，禁止原样盲重试，无法确认及执行异常时停止。视觉语义判断与修正选点仍由当前实际看图的模型提供，程序负责调度、检查和次数限制。', '',
         f"清理前审计核对 {analysis['image_hash_checks']} 次图像哈希引用与 {analysis['grounding_recomputations']} 次深度定位；每回合只启动一次评估，平台盘点文件保持一致。原始图片和深度核验后清理，保留决定、指标、锚点、源码快照和压缩操作轨迹；哈希不能恢复被删除的图片。", '',
