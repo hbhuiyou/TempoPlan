@@ -47,7 +47,7 @@ class AutoBioAdapter:
         self.frame = 0
         self.task.reset(int(layout_id.split('_')[-1]))
         mujoco.mj_forward(self.model, self.data)
-        self.deadline = 22.5 if "test" in self.directory.parts else 60.0
+        self.deadline = float(self.task.time_limit)
 
     def sim_time_s(self):
         return float(self.data.time)

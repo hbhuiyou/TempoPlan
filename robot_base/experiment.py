@@ -25,7 +25,7 @@ class ExperimentSpec:
     development_layouts: tuple[str, ...]
     test_layouts: tuple[str, ...]
     original_deadline_s: float
-    development_budget_s: float
+    development_budget_s: float  # Compatibility field; must equal original_deadline_s.
     required_verdict: str
     condition: dict
     max_grasp_attempts: int = 2
@@ -42,6 +42,8 @@ class ExperimentSpec:
         if any(not math.isfinite(value) or value <= 0
                for value in (self.original_deadline_s, self.development_budget_s)):
             raise ValueError("Declare positive simulation time budgets")
+        if not math.isclose(self.development_budget_s, self.original_deadline_s, rel_tol=0, abs_tol=1e-9):
+            raise ValueError("Development budget must equal the platform original deadline; start a new experiment for legacy expanded-budget records")
         if (type(self.max_grasp_attempts) is not int or self.max_grasp_attempts < 1 or
                 type(self.max_infrastructure_retries) is not int or self.max_infrastructure_retries < 0):
             raise ValueError("Declare valid grasp and infrastructure retry counts")
@@ -137,7 +139,7 @@ class Experiment:
     @staticmethod
     def _first_success(episodes):
         return min((row for row in episodes if row["phase"] == "development" and
-                    row.get("score", {}).get("success_within_development_budget")),
+                    row.get("score", {}).get("success_within_original_deadline")),
                    key=lambda row: row["finished_epoch"], default=None)
 
     def pause_development(self, reason):
@@ -247,7 +249,7 @@ class Experiment:
                 pauses = _read(self.directory / "pauses.json")
                 if pauses and pauses[-1]["end"] is None:
                     raise ValueError("Development is paused")
-                layouts, budget = spec.development_layouts, spec.development_budget_s
+                layouts, budget = spec.development_layouts, spec.original_deadline_s
             elif phase == "test":
                 frozen = self._verify_freeze(definition)
                 if frozen["policy"] != policy_identity:
@@ -339,7 +341,7 @@ class Experiment:
                 write_json(episode_path, episode)
             if failure is not None:
                 raise failure
-            if phase == "development" and episode.get("score", {}).get("success_within_development_budget"):
+            if phase == "development" and episode.get("score", {}).get("success_within_original_deadline"):
                 self._freeze(definition, episode)
             return episode
 

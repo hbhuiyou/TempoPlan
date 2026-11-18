@@ -22,6 +22,7 @@
   },
   "budgets": {
     "development_sim_s": null,
+    "simulation_budget_rule": "platform_original_deadline_for_all_phases",
     "original_deadline_sim_s": null,
     "development_wall_s": null,
     "max_grasp_attempts": null

@@ -86,7 +86,7 @@ def main(argv=None):
     try:
         if args.phase == 'calibrate':
             adapter.reset('cal_0', RESULTS / 'calibration_images')
-            adapter.deadline = 30
+            adapter.deadline = float(adapter.task.time_limit)
             certificate = calibrate(
                 QUAL.parent, arm, adapter, IDENTITY,
                 translation_world_m=[0,0,.01], rotation_vector_world_rad=[0,0,.05],

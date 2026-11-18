@@ -11,7 +11,7 @@ class AutoBioV2Adapter(AutoBioAdapter):
     def reset(self, layout_id, episode_directory):
         super().reset(layout_id, episode_directory)
         # Development uses exactly the original deadline as well.
-        self.deadline = 22.5
+        self.deadline = float(self.task.time_limit)
 
     def set_gripper_opening(self, opening):
         start = self.sim_time_s()
