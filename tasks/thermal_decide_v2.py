@@ -80,18 +80,20 @@ def build(args, obs):
                 actions=actions, stage=args.stage,
                 public_grounding=json.loads((CHANNEL / 'grounding.json').read_text()),
                 reference_mode='frozen_reference',
-                reference_weights=dict(success=.9, failure=.1),
-                reference_note='No original-deadline success available until v2 qualifies; historical overtime is failure only.')
+                memory_scope='current_agent_current_experiment',
+                decision_priority='success_experience_first')
 
 
 def main():
+    global CHANNEL
     parser = argparse.ArgumentParser()
     parser.add_argument('index', type=int)
     parser.add_argument('stage', choices=['start', 'unlock', 'grasp_lid', 'lift_lid',
                                           'correct', 'finish_latch', 'release'])
     parser.add_argument('--reason', required=True)
     parser.add_argument('--views', nargs='+', default=['table_cam_left'])
-    parser.add_argument('--pixel', nargs=2, type=float, default=[320, 264])
+    parser.add_argument('--pixel', nargs=2, type=float)
+    parser.add_argument('--directory', type=Path, default=CHANNEL.parent)
     parser.add_argument('--offset', nargs=3, type=float, default=[0, 0, 0])
     parser.add_argument('--speed', type=float, default=.2)
     parser.add_argument('--angular', type=float, default=1.4)
@@ -104,6 +106,9 @@ def main():
     parser.add_argument('--hold', type=float, default=.5)
     parser.add_argument('--angles', nargs='+', type=float)
     args = parser.parse_args()
+    CHANNEL = args.directory.resolve() / 'channel'
+    if args.stage == 'start' and args.pixel is None:
+        parser.error('start requires --pixel from the current reviewed image')
     if not (.01 <= args.speed <= .25 and .1 <= args.angular <= 1.5
             and .01 <= args.grip_speed <= .25 and np.max(np.abs(args.offset)) <= .015):
         raise ValueError('Parameters outside declared online ranges')

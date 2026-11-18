@@ -1,13 +1,10 @@
-"""Strict original-deadline experiment; historical v1 files remain unchanged."""
+"""Local development or frozen-code testing under the original deadline."""
 import argparse
-from dataclasses import asdict
-from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
 import time
 
-from platform_adapter.autobio_v2 import AutoBioV2Adapter, AutoBioV2Controller
 from robot_base.experiment import Experiment, ExperimentSpec, VisualReview
 from robot_base.io import write_json
 from robot_base.qualification import calibrate
@@ -17,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RESULTS = ROOT / 'results/thermal_open_v2'
 RUN = RESULTS / 'run'
 CHANNEL = RESULTS / 'channel'
-QUAL = RESULTS / 'calibration_q3/qualification.json'
+QUAL = RESULTS / 'calibration/qualification.json'
 TOOL = dict(position_m=[0, 0, 0], quaternion_wxyz=[1, 0, 0, 0])
 IDENTITY = dict(platform='AutoBio', robot='UR5e-2f85', adapter_revision='v2_original_gripper_joint_hold',
                 configuration={name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
@@ -65,13 +62,56 @@ def review(observe):
     return VisualReview(result['verdict'], tuple(f['rgb'] for f in obs['cameras'].values()), 'self_reviewed')
 
 
-def main():
+def main(argv=None):
+    global RESULTS, RUN, CHANNEL, QUAL
     parser = argparse.ArgumentParser()
-    parser.add_argument('phase', choices=['calibrate', 'development', 'test'])
-    parser.add_argument('layout', nargs='?', default='dev_0')
-    args = parser.parse_args()
+    parser.add_argument('phase', choices=['calibrate', 'development', 'freeze', 'test', 'status'])
+    parser.add_argument('layout', nargs='?')
+    parser.add_argument('--directory', type=Path, default=RESULTS)
+    parser.add_argument('--qualification', type=Path)
+    parser.add_argument('--test-count', type=int, default=100)
+    parser.add_argument('--test-seed-start', type=int, default=200)
+    args = parser.parse_args(argv)
+    if args.test_count < 1 or args.test_seed_start < 0:
+        parser.error('Declare a positive test count and nonnegative seed start')
+    RESULTS = args.directory.resolve()
+    if not RESULTS.is_relative_to(ROOT):
+        parser.error('--directory must stay inside the project')
+    RUN = RESULTS / 'run'
+    CHANNEL = RESULTS / 'channel'
+    QUAL = args.qualification.resolve() if args.qualification else RESULTS / 'calibration/qualification.json'
+    if args.phase == 'status':
+        print(json.dumps(Experiment(RUN, ROOT).summary(), ensure_ascii=False, indent=2))
+        return
+    args.layout = args.layout or (f'test_{args.test_seed_start}' if args.phase == 'test' else 'dev_0')
+    spec = ExperimentSpec(
+        development_layouts=('dev_0',),
+        test_layouts=tuple(f'test_{args.test_seed_start+i}' for i in range(args.test_count)),
+        original_deadline_s=22.5, development_budget_s=22.5, max_grasp_attempts=4,
+        require_gripper=True, required_verdict='open_released_withdrawn',
+        test_review_source='self_reviewed',
+        condition=dict(model='local agent; record exact model in experiment metadata',
+            prompt_revision='thermal_prompt_v2.md',
+            evaluator_revision='unmodified AutoBio ThermalCyclerManipulate.check',
+            allowed_control_modules=['move_tcp_pose', 'move_relative', 'rotate_relative',
+                                     'hold', 'open_gripper', 'close_gripper', 'set_gripper_opening'],
+            online_parameter_rules='Current reviewed RGB-D; declared CAD angles and frames, waypoints, speed<=.25, angular<=1.5, offsets<=.015m, opening in [0,1], release order and hold times.',
+            case_reference=dict(mode='frozen_reference', memory_scope='current_agent_current_experiment',
+                                decision_priority='success_experience_first'),
+            layout_scope='Original AutoBio reset seeds; instrument fixed.'))
+    files = [str(p.relative_to(ROOT)) for p in (ROOT / 'robot_base').glob('*.py')]
+    files += ['platform_adapter/autobio.py', 'platform_adapter/autobio_v2.py',
+              'tasks/thermal_console_v2.py', 'tasks/thermal_decide_v2.py',
+              'tasks/thermal_prompt_v2.md', 'tasks/thermal_geometry.py', 'tasks/autobio_assets.json']
     if args.phase != 'calibrate':
-        CHANNEL.mkdir(parents=True, exist_ok=False)
+        exp = Experiment(RUN, ROOT) if RUN.exists() else Experiment.create(
+            RUN, ROOT, spec, source_files=files, qualification=QUAL)
+        if args.phase == 'freeze' or (args.phase == 'test' and not (RUN / 'freeze.json').exists()):
+            exp.freeze(policy=policy)
+        if args.phase == 'freeze':
+            print(json.dumps(exp.summary(), ensure_ascii=False, indent=2))
+            return
+    from platform_adapter.autobio_v2 import AutoBioV2Adapter, AutoBioV2Controller
     init_start = time.time()
     a = AutoBioV2Adapter()
     arm = AutoBioV2Controller(a, TOOL, gripper=a)
@@ -85,35 +125,18 @@ def main():
             write_json(QUAL.parent / 'wall.json', dict(start_epoch=init_start, end_epoch=time.time(),
                                                       includes_scene_initialization=True))
             return
+        CHANNEL.mkdir(parents=True, exist_ok=False)
         write_json(CHANNEL / 'initialization.json', dict(start_epoch=init_start, end_epoch=time.time()))
-        if not RUN.exists():
-            spec = ExperimentSpec(
-                development_layouts=('dev_0',), test_layouts=('test_200', 'test_201', 'test_202'),
-                original_deadline_s=22.5, development_budget_s=22.5, max_grasp_attempts=4,
-                require_gripper=True, required_verdict='open_released_withdrawn',
-                test_review_source='self_reviewed',
-                condition=dict(model='same conversation default; exact model id 未测',
-                    prompt_revision='thermal_prompt_v2.md',
-                    evaluator_revision='unmodified AutoBio ThermalCyclerManipulate.check',
-                    allowed_control_modules=['move_tcp_pose', 'move_relative', 'rotate_relative',
-                                             'hold', 'open_gripper', 'close_gripper', 'set_gripper_opening'],
-                    online_parameter_rules='Current inspected RGB-D; proposed CAD angles, frame1/frame2, waypoint spacing, speed<=.25, angular<=1.5, release order, holds; no task truth.',
-                    case_reference=dict(mode='frozen_reference', success_weight=.9, failure_weight=.1,
-                                        shortage='No original-deadline successful reference yet; v1 overtime is failure only.'),
-                    layout_scope='Original AutoBio reset randomization: instrument fixed, held-out robot initial seeds200–202.'))
-            files = [str(p.relative_to(ROOT)) for p in (ROOT / 'robot_base').glob('*.py')]
-            files += ['platform_adapter/autobio.py', 'platform_adapter/autobio_v2.py',
-                      'tasks/thermal_console_v2.py', 'tasks/thermal_decide_v2.py',
-                      'tasks/thermal_prompt_v2.md', 'tasks/thermal_geometry.py', 'tasks/autobio_assets.json']
-            exp = Experiment.create(RUN, ROOT, spec, source_files=files, qualification=QUAL)
-        else:
-            exp = Experiment(RUN, ROOT)
-        episode = exp.run(args.phase, args.layout, arm=arm, platform=a, identity=IDENTITY,
-                          policy=policy, review=review)
-        write_json(CHANNEL / 'episode_result.json', episode)
-        write_json(RUN / 'summary.json', exp.summary())
-        print(json.dumps(episode.get('score', {})), flush=True)
-        CHANNEL.rename(a.directory / 'decisions')
+        try:
+            episode = exp.run(args.phase, args.layout, arm=arm, platform=a, identity=IDENTITY,
+                              policy=policy, review=review)
+            write_json(CHANNEL / 'episode_result.json', episode)
+            print(json.dumps(episode.get('score', {})), flush=True)
+        finally:
+            write_json(RUN / 'summary.json', exp.summary())
+            directory = getattr(a, 'directory', None)
+            if directory is not None and directory.is_relative_to(RUN / 'episodes') and CHANNEL.exists():
+                CHANNEL.rename(directory / 'decisions')
     finally:
         a.close()
 

@@ -177,20 +177,26 @@ class Experiment:
                            reason=reason, finished_epoch=time.time())
             write_json(directory / "episode.json", episode)
 
-    def freeze(self):
-        """Save the exact successful recipe. Can be retried after an interrupted save."""
+    def freeze(self, *, policy=None):
+        """Freeze own successful development, or explicitly supplied code for testing."""
         with self._lock():
-            self._freeze(_read(self.directory / "experiment.json"), self._first_success(self._episodes()))
+            self._freeze(_read(self.directory / "experiment.json"), self._first_success(self._episodes()), policy)
 
-    def _freeze(self, definition, first):
-        if first is None:
+    def _freeze(self, definition, first, policy=None):
+        if first is None and policy is None:
             raise ValueError("Complete a successful development episode before freezing")
         if (self.directory / "freeze.json").exists():
-            self._verify_freeze(definition)
+            frozen = self._verify_freeze(definition)
+            if policy is not None and frozen["policy"] != _policy_identity(policy):
+                raise ValueError("Policy callable differs from the frozen policy")
             return
         sources = self._sources(definition)
-        if sources != first["source_hashes"] or first["definition_sha256"] != sha256(self.directory / "experiment.json"):
+        if first is not None and (sources != first["source_hashes"] or
+                                  first["definition_sha256"] != sha256(self.directory / "experiment.json")):
             raise ValueError("Experiment conditions or files changed after first success")
+        policy_identity = first["policy"] if first is not None else _policy_identity(policy)
+        if policy is not None and policy_identity != _policy_identity(policy):
+            raise ValueError("Policy callable differs from the successful development policy")
         snapshot = self.directory / "source_snapshot"
         if snapshot.resolve() != snapshot:
             raise ValueError("Frozen source snapshot must be a regular directory")
@@ -203,14 +209,17 @@ class Experiment:
             if sha256(path) != digest:
                 raise ValueError(f"Source changed while copying: {name}")
         write_json(self.directory / "freeze.json", {
-            "first_success": first["run"], "definition_sha256": first["definition_sha256"],
-            "sources": sources, "policy": first["policy"],
+            "first_success": first["run"] if first is not None else None,
+            "origin": "own_development" if first is not None else "provided_code",
+            "frozen_epoch": time.time(),
+            "definition_sha256": sha256(self.directory / "experiment.json"),
+            "sources": sources, "policy": policy_identity,
         })
 
     def _verify_freeze(self, definition):
         path = self.directory / "freeze.json"
         if not path.is_file():
-            raise ValueError("Complete and freeze development before formal evaluation")
+            raise ValueError("Create a code freeze or complete and freeze development before formal evaluation")
         frozen = _read(path)
         if (frozen["definition_sha256"] != sha256(self.directory / "experiment.json") or
                 frozen["sources"] != self._sources(definition)):
@@ -231,6 +240,8 @@ class Experiment:
             previous = self._episodes()
             first = self._first_success(previous)
             if phase == "development":
+                if (self.directory / "freeze.json").exists():
+                    raise ValueError("This experiment is frozen; create a new version to adjust the strategy")
                 if first is not None:
                     raise ValueError("Development already succeeded; use the frozen test phase")
                 pauses = _read(self.directory / "pauses.json")
@@ -336,22 +347,31 @@ class Experiment:
         definition = _read(self.directory / "experiment.json")
         episodes = self._episodes()
         first = self._first_success(episodes)
+        freeze_path = self.directory / "freeze.json"
+        frozen = _read(freeze_path) if freeze_path.exists() else {}
+        direct_test = frozen.get("origin") == "provided_code"
         paused = _read(self.directory / "pauses.json")
         start = definition["development_started_epoch"]
-        end = first["finished_epoch"] if first else time.time()
+        end = first["finished_epoch"] if first else frozen.get("frozen_epoch", time.time())
         pause_s = sum(max(0, min(end, row["end"] or end) - max(start, row["start"])) for row in paused)
         tests = [row for row in episodes if row["phase"] == "test"]
         counted = [row for row in tests if row["evaluation_started"] and
                    row["status"] in {"completed", "execution_error"}]
         successes = sum(bool(row.get("score", {}).get("success_within_original_deadline")) for row in counted)
+        first_test_success = min(
+            (row for row in counted if row.get("score", {}).get("success_within_original_deadline")),
+            key=lambda row: row["finished_epoch"], default=None)
+        development_ran = any(row["phase"] == "development" for row in episodes)
         planned = len(definition["spec"]["test_layouts"])
         return {
             "first_success": first["run"] if first else None,
+            "first_test_success": first_test_success["run"] if first_test_success else None,
+            "entry_mode": "provided_code" if direct_test else "development",
             "development_started_utc": _utc(start),
             "development_rounds": sum(row["evaluation_started"] for row in episodes
                                       if row["phase"] == "development" and row["status"] in
                                       {"completed", "execution_error"}),
-            "development_wall_s": max(0, end - start - pause_s),
+            "development_wall_s": None if direct_test and not development_ran else max(0, end - start - pause_s),
             "first_success_wall_s": max(0, end - start - pause_s) if first else None,
             "paused_wall_s": pause_s, "test_wall_s": sum(row.get("wall_s", 0.) for row in tests),
             "planned_tests": planned, "scored_tests": len(counted), "successes": successes,

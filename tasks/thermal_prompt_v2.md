@@ -27,9 +27,11 @@ image and clearance support it. After release withdraw and hold, then REVIEW.
 At most4 closes; new image before each subsequent close. Partial-open moves
 use contact_possible. Full-open does not alone prove object release.
 
-Formal review is self_reviewed. Use frozen_reference, success90% failure10%.
-No valid success reference exists initially. Historical overtime v1 is failure
-evidence only. After a valid first success, freeze code/config/prompt/modules
-before testing unseen seeds200–202. Do not expand reference library with tests.
+Formal review is self_reviewed. Use frozen_reference from this agent's own
+experiment. Success experience takes priority and failure experience supports
+risk review. Choose development with automatic freezing on first success, or
+freeze the provided code before testing. Record successes from actual runs.
+Declare test seeds before execution. Changes to fixed policy parameters require
+a new version and test batch; retain all earlier results.
 
 Development contact-point calibration permits explicit world offsets up to15mm per axis relative to RGB-D/CAD targets. This is a task planning range, not a relaxation of robot tracking/workspace/speed protection. Record the selected offset and image evidence.

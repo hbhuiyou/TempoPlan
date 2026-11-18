@@ -1,7 +1,6 @@
-"""Development-only observed action console for original 15s transfer task."""
+"""Local development and frozen-code tests for the original 15s transfer task."""
 import argparse, hashlib, json, time
 from pathlib import Path
-from platform_adapter.autobio_transfer import TransferAdapter, AutoBioV2Controller
 from robot_base.experiment import Experiment, ExperimentSpec, VisualReview
 from robot_base.qualification import calibrate
 from robot_base.io import write_json
@@ -33,27 +32,87 @@ def review(observe):
     o=observe(['table_cam_front','table_cam_left']); write_json(CHANNEL/'review_observation.json',o); print('WAITING REVIEW',flush=True)
     d=receive(CHANNEL/'review.json')
     return VisualReview(d['verdict'],tuple(c['rgb'] for c in o['cameras'].values()),'self_reviewed')
-def main():
-    p=argparse.ArgumentParser();p.add_argument('phase',choices=['calibrate','development']);p.add_argument('layout',nargs='?',default='dev_0');args=p.parse_args()
-    start=time.time();a=TransferAdapter();arm=AutoBioV2Controller(a,TOOL,gripper=a)
+def main(argv=None):
+    global RESULTS, RUN, CHANNEL, QUAL
+    parser = argparse.ArgumentParser()
+    parser.add_argument('phase', choices=['calibrate', 'development', 'freeze', 'test', 'status'])
+    parser.add_argument('layout', nargs='?')
+    parser.add_argument('--directory', type=Path, default=RESULTS)
+    parser.add_argument('--qualification', type=Path)
+    parser.add_argument('--test-count', type=int, default=100)
+    parser.add_argument('--test-seed-start', type=int, default=200)
+    args = parser.parse_args(argv)
+    if args.test_count < 1 or args.test_seed_start < 0:
+        parser.error('Declare a positive test count and nonnegative seed start')
+    RESULTS = args.directory.resolve()
+    if not RESULTS.is_relative_to(ROOT):
+        parser.error('--directory must stay inside the project')
+    RUN = RESULTS / 'run'
+    CHANNEL = RESULTS / 'channel'
+    QUAL = args.qualification.resolve() if args.qualification else RESULTS / 'calibration/qualification.json'
+    if args.phase == 'status':
+        print(json.dumps(Experiment(RUN, ROOT).summary(), ensure_ascii=False, indent=2))
+        return
+    layout = args.layout or (f'test_{args.test_seed_start}' if args.phase == 'test' else 'dev_0')
+    spec = ExperimentSpec(
+        development_layouts=('dev_0', 'dev_1', 'dev_2'),
+        test_layouts=tuple(f'test_{args.test_seed_start+i}' for i in range(args.test_count)),
+        original_deadline_s=15, development_budget_s=15,
+        required_verdict='tube_seated_released_withdrawn_stable', max_grasp_attempts=2,
+        require_gripper=True, test_review_source='self_reviewed',
+        condition=dict(task='Transfer centrifuge tube', model='local agent; record exact model in metadata',
+            prompt_revision='transfer_prompt.md', evaluator_revision='unmodified AutoBio Insert.check',
+            case_reference=dict(mode='frozen_reference', memory_scope='current_agent_current_experiment',
+                                decision_priority='success_experience_first'),
+            allowed_control_modules=['move_tcp_pose', 'move_relative', 'rotate_relative', 'hold',
+                                     'open_gripper', 'close_gripper', 'set_gripper_opening'],
+            online_parameter_rules='Current reviewed RGB-D and public instruction; rack CAD pitch .036; speed<=.25 angular<=1.5; offsets<=.015m'))
+    files = [str(p.relative_to(ROOT)) for p in (ROOT / 'robot_base').glob('*.py')]
+    files += ['platform_adapter/autobio.py', 'platform_adapter/autobio_v2.py',
+              'platform_adapter/autobio_transfer.py', 'tasks/transfer_console.py',
+              'tasks/transfer_prompt.md', 'tasks/transfer_assets.json']
+    if args.phase != 'calibrate':
+        exp = Experiment(RUN, ROOT) if RUN.exists() else Experiment.create(
+            RUN, ROOT, spec, source_files=files, qualification=QUAL)
+        if args.phase == 'freeze' or (args.phase == 'test' and not (RUN / 'freeze.json').exists()):
+            exp.freeze(policy=policy)
+        if args.phase == 'freeze':
+            print(json.dumps(exp.summary(), ensure_ascii=False, indent=2))
+            return
+    from platform_adapter.autobio_transfer import TransferAdapter, AutoBioV2Controller
+    start = time.time()
+    adapter = TransferAdapter()
+    arm = AutoBioV2Controller(adapter, TOOL, gripper=adapter)
     try:
-        if args.phase=='calibrate':
-            a.reset('cal_0',RESULTS/'calibration_images');a.deadline=30
-            cert=calibrate(QUAL.parent,arm,a,IDENTITY,translation_world_m=[0,0,.01],rotation_vector_world_rad=[0,0,.05],speed_m_s=.05,angular_speed_rad_s=.3,position_tolerance_m=.005,orientation_tolerance_rad=.03,gripper=True)
-            write_json(QUAL.parent/'wall.json',dict(start_epoch=start,end_epoch=time.time())); print(cert);return
-        CHANNEL.mkdir(parents=True,exist_ok=False)
-        if not RUN.exists():
-            spec=ExperimentSpec(development_layouts=('dev_0','dev_1','dev_2'),test_layouts=('test_200','test_201','test_202'),original_deadline_s=15,development_budget_s=15,required_verdict='tube_seated_released_withdrawn_stable',max_grasp_attempts=2,require_gripper=True,test_review_source='self_reviewed',condition=dict(task='Transfer centrifuge tube',model='conversation default; exact id unmeasured',prompt_revision='transfer_prompt.md',evaluator_revision='unmodified AutoBio Insert.check',case_reference=dict(mode='frozen_reference',success_weight=.9,failure_weight=.1,shortage='No comparable transfer case initially'),allowed_control_modules=['move_tcp_pose','move_relative','rotate_relative','hold','open_gripper','close_gripper','set_gripper_opening'],online_parameter_rules='Current inspected RGB-D and public instruction; rack CAD pitch .036; speed<=.25 angular<=1.5; offsets<=.015m'))
-            files=[str(x.relative_to(ROOT)) for x in (ROOT/'robot_base').glob('*.py')]+['platform_adapter/autobio.py','platform_adapter/autobio_v2.py','platform_adapter/autobio_transfer.py','tasks/transfer_console.py','tasks/transfer_prompt.md','tasks/transfer_assets.json']
-            exp=Experiment.create(RUN,ROOT,spec,source_files=files,qualification=QUAL)
-        else: exp=Experiment(RUN,ROOT)
-        # Instruction is public task text, no target pose is exposed.
-        old_reset=a.reset
-        def reset(layout,directory):
-            old_reset(layout,directory);write_json(CHANNEL/'instruction.json',dict(instruction=a.instruction()))
-        a.reset=reset
-        e=exp.run('development',args.layout,arm=arm,platform=a,identity=IDENTITY,policy=policy,review=review)
-        write_json(RUN/'summary.json',exp.summary());write_json(CHANNEL/'episode_result.json',e); print(e.get('score'),flush=True)
-        CHANNEL.rename(a.directory/'decisions')
-    finally:a.close()
-if __name__=='__main__':main()
+        if args.phase == 'calibrate':
+            adapter.reset('cal_0', RESULTS / 'calibration_images')
+            adapter.deadline = 30
+            certificate = calibrate(
+                QUAL.parent, arm, adapter, IDENTITY,
+                translation_world_m=[0,0,.01], rotation_vector_world_rad=[0,0,.05],
+                speed_m_s=.05, angular_speed_rad_s=.3,
+                position_tolerance_m=.005, orientation_tolerance_rad=.03, gripper=True)
+            write_json(QUAL.parent / 'wall.json', dict(start_epoch=start, end_epoch=time.time()))
+            print(certificate)
+            return
+        CHANNEL.mkdir(parents=True, exist_ok=False)
+        original_reset = adapter.reset
+        def reset(layout_id, directory):
+            original_reset(layout_id, directory)
+            write_json(CHANNEL / 'instruction.json', dict(instruction=adapter.instruction()))
+        adapter.reset = reset
+        try:
+            episode = exp.run(args.phase, layout, arm=arm, platform=adapter, identity=IDENTITY,
+                              policy=policy, review=review)
+            write_json(CHANNEL / 'episode_result.json', episode)
+            print(episode.get('score'), flush=True)
+        finally:
+            write_json(RUN / 'summary.json', exp.summary())
+            directory = getattr(adapter, 'directory', None)
+            if directory is not None and directory.is_relative_to(RUN / 'episodes') and CHANNEL.exists():
+                CHANNEL.rename(directory / 'decisions')
+    finally:
+        adapter.close()
+
+if __name__ == '__main__':
+    main()
