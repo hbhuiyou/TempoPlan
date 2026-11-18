@@ -62,3 +62,11 @@ git switch -c Base-Platform Base
 | [docs/experiment.template.json](docs/experiment.template.json) | 实验记录模板 |
 
 开发任务前请确认已在空载场景完成标定，并在正式测试前冻结源码、配置、模型、提示词和模块选择规则。每个回合写入独立目录，动作、观测和图像证据一并保留，统计与失败原因都可回溯。
+
+## AutoBio
+
+| 用途 | 入口 |
+|---|---|
+| AutoBio 离心管转移开发（10.22秒 / 15秒，正式测试未测） | [开发记录](docs/AUTOBIO_TRANSFER_TUBE.md) |
+| AutoBio 开热循环仪盖任务与实测记录 | [AutoBio 任务说明](docs/AUTOBIO_THERMAL_OPEN.md) |
+| 已验证的开盖成功方法（22.47秒；尚未正式测试） | [成功记忆](docs/THERMAL_OPEN_SUCCESS.md) |

@@ -1,0 +1,9 @@
+{
+  "transfer_centrifuge_tube.py": "cb29295dda8f3190008e4d595c4d7fe4cc7a115ca64ecf025f31e3183721a163",
+  "task.py": "7f59ce992265c6a4442e41e04e6f15c8366e2039f3e566df16447ce575de95ef",
+  "simulation.py": "a88d68bc1894feddc4600eb4f1aedf687aba558014a3ecce218cb913969b8a52",
+  "model/scene/insert.xml": "c64c24ae61eea5968b17464e18ab48eafac775aa9a0ea6972f47892aa45d3081",
+  "model/object/centrifuge_10slot.gen.xml": "b933544847e9040226c8865d5c9975ecacfabbd1eba5ad18a504cc5efbd39581",
+  "model/object/centrifuge_50ml_screw.xml": "5b630ea0dae7cadf404ec22344870733b1464759107e3901f191c795215f9c75",
+  "model/robot/ur5e_gripper.xml": "5c97d8af3091f311076c1d4bc68ab346ef93f0c6db8ccea8b111290a3be752ee"
+}
