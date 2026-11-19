@@ -8,6 +8,7 @@ import numpy as np
 from robot_base.actions import grasp_actions, offset_point, release_actions
 from robot_base.adapter import ArmState, InfrastructureError, MotionLimitError
 from robot_base.controller import ContinuousController
+from robot_base.dual_session import DualRobotSession
 from robot_base.experiment import Experiment, ExperimentSpec, VisualReview
 from robot_base.perception import point_from_pixel
 from robot_base.qualification import calibrate, verify_qualification
@@ -197,6 +198,40 @@ class SessionTests(unittest.TestCase):
                             for command in self.platform.commands))
 
 
+class DualSessionTests(unittest.TestCase):
+    def test_arm_selection_spends_one_shared_measurement_and_one_shared_deadline(self):
+        scene = SimulatedPlatform(dt=.01)
+        other = SimulatedPlatform(dt=.01)
+        other_step = other.step
+
+        def shared_step(command):
+            other_step(command)
+            scene.ticks += 1
+
+        other.step = shared_step
+        arms = {name: ContinuousController(adapter, TOOL, gripper=adapter)
+                for name, adapter in (("cap", scene), ("tube", other))}
+        events = []
+        session = DualRobotSession(arms, scene, allow_gripper={"cap": True, "tube": True},
+                                   deadline_sim_s=.03, record=events.append)
+        observed = session.observe(["inspection"])
+        self.assertEqual(set(observed["arms"]), set(arms))
+        self.assertIn("inspection", observed["cameras"])
+        action = Action("hold", {"seconds": .02})
+        self.assertTrue(session.execute(action, arm="tube", measurement_id=observed["measurement_id"])["success"])
+        self.assertEqual(len(other.commands), 2)
+        self.assertEqual(len(scene.commands), 0)
+        with self.assertRaisesRegex(ValueError, "measurement_id"):
+            session.execute(action, arm="cap", measurement_id=observed["measurement_id"])
+        observed = session.observe()
+        result = session.execute(action, arm="cap", measurement_id=observed["measurement_id"])
+        self.assertEqual(result["status"], "time_limit")
+        self.assertEqual(scene.sim_time_s(), .03)
+        self.assertEqual([event["arm"] for event in events if event["event"] == "action"], ["tube", "cap"])
+        with self.assertRaisesRegex(RuntimeError, "cannot execute"):
+            session.execute(action, arm="tube", measurement_id=session.observe()["measurement_id"])
+
+
 class ExperimentTests(unittest.TestCase):
     def setUp(self):
         self.scratch = tempfile.TemporaryDirectory()
@@ -238,6 +273,43 @@ class ExperimentTests(unittest.TestCase):
     def test_calibration_binds_config_and_evidence(self):
         self.assertTrue(verify_qualification(self.qualification, self.arm, self.identity,
                                              require_gripper=True)["gripper_passed"])
+
+    def test_dual_experiment_freezes_evidence_from_both_arms(self):
+        second = SimulatedPlatform()
+        second_arm = ContinuousController(second, TOOL, gripper=second)
+        second_identity = {**self.identity, "robot": "second arm"}
+        second_qualification = calibrate(
+            self.root / "second_calibration", second_arm, second, second_identity,
+            translation_world_m=[.01, 0., 0.], rotation_vector_world_rad=[0., 0., .03],
+            speed_m_s=.1, angular_speed_rad_s=.5, position_tolerance_m=.005,
+            orientation_tolerance_rad=.02, gripper=True,
+        )
+        spec = ExperimentSpec(("dev",), ("test",), .5, .5, "goal_verified",
+                              {"model": "test-model"}, require_gripper=True)
+        pairs = lambda first, second: {"first": first, "second": second}
+        experiment = Experiment.create(
+            self.root / "dual_run", self.root, spec, source_files=[self.source],
+            qualification=pairs(self.qualification, second_qualification),
+        )
+
+        def policy(session):
+            self.assertEqual(set(session.capabilities()["arms"]), {"first", "second"})
+            observation = session.observe(["inspection"])
+            result = session.execute(Action("hold", {"seconds": .02}), arm="first",
+                                     measurement_id=observation["measurement_id"])
+            self.assertTrue(result["success"])
+
+        options = dict(arm=pairs(self.arm, second_arm), platform=self.platform,
+                       identity=pairs(self.identity, second_identity), policy=policy, review=self.review)
+        developed = experiment.run("development", "dev", **options)
+        self.assertTrue(developed["score"]["success_within_original_deadline"])
+        frozen = json.loads((experiment.directory / "freeze.json").read_text())
+        for certificate in (self.qualification, second_qualification):
+            self.assertIn(certificate.relative_to(self.root).as_posix(), frozen["sources"])
+            self.assertIn((certificate.parent / "probes.json").relative_to(self.root).as_posix(),
+                          frozen["sources"])
+        formal = experiment.run("test", "test", **options)
+        self.assertTrue(formal["score"]["success_within_original_deadline"])
         changed = self.identity | {"configuration": {"asset": "test-v2"}}
         with self.assertRaisesRegex(ValueError, "changed"):
             verify_qualification(self.qualification, self.arm, changed)
