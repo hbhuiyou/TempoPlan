@@ -1,0 +1,150 @@
+{
+  "experiment_id": "labutopia_level1_shake",
+  "platform": {
+    "name": "LabUtopia",
+    "sdk_version": "Isaac Sim 5.1",
+    "adapter_revision": "shake/platform.py",
+    "render_configuration": {
+      "skip_material_loading": true,
+      "reason": "Native MDL renderer blocked while refreshing the Lab_003 scene on this host"
+    }
+  },
+  "task": {
+    "id": "level1_shake",
+    "description": "Pick up the container, shake it, then hold steady",
+    "robot_id": "Franka Panda",
+    "required_visual_verdict": "beaker_held"
+  },
+  "agent": {
+    "model": "deterministic_rgbd",
+    "settings": "Zero-shot geometry, no model checkpoint",
+    "prompt_sha256": null
+  },
+  "qualification": {
+    "record": null,
+    "hardware_fingerprint": null
+  },
+  "budgets": {
+    "development_sim_s": null,
+    "simulation_budget_rule": "platform_original_deadline_for_all_phases",
+    "original_deadline_sim_s": null,
+    "development_wall_s": null,
+    "max_grasp_attempts": 1,
+    "native_max_steps": 2000,
+    "deadline_source": "tasks/shake_task.py explicit check_frame_limits argument"
+  },
+  "layouts": {
+    "seed": 42,
+    "development_ids": [
+      "dev_00"
+    ],
+    "held_out_ids": [
+      "test_00",
+      "test_01",
+      "test_02",
+      "test_03",
+      "test_04",
+      "test_05",
+      "test_06",
+      "test_07",
+      "test_08",
+      "test_09",
+      "test_10",
+      "test_11",
+      "test_12",
+      "test_13",
+      "test_14",
+      "test_15",
+      "test_16",
+      "test_17",
+      "test_18",
+      "test_19",
+      "test_20",
+      "test_21",
+      "test_22",
+      "test_23",
+      "test_24",
+      "test_25",
+      "test_26",
+      "test_27",
+      "test_28",
+      "test_29"
+    ],
+    "planned_test_count": 30,
+    "retry_rule": "no infrastructure retry",
+    "seeds": {
+      "dev_00": 121,
+      "test_00": 3338307296,
+      "test_01": 4270125833,
+      "test_02": 2019606559,
+      "test_03": 4261453801,
+      "test_04": 2339100289,
+      "test_05": 377334341,
+      "test_06": 4159176541,
+      "test_07": 811857152,
+      "test_08": 1630291103,
+      "test_09": 4235792659,
+      "test_10": 2086190479,
+      "test_11": 1188919962,
+      "test_12": 3706890038,
+      "test_13": 3735564695,
+      "test_14": 550999906,
+      "test_15": 3838939150,
+      "test_16": 1773546713,
+      "test_17": 2842522808,
+      "test_18": 1616010725,
+      "test_19": 1038885399,
+      "test_20": 2845124097,
+      "test_21": 4264266864,
+      "test_22": 1734102372,
+      "test_23": 3086643989,
+      "test_24": 4271740224,
+      "test_25": 4262420643,
+      "test_26": 2467919361,
+      "test_27": 4021156429,
+      "test_28": 2179684566,
+      "test_29": 2704876183
+    },
+    "master_seed": 42,
+    "seed_derivation": "uint32(first 8 hex digits of SHA256('LabUtopia-Level1-Shake:<master_seed>:<layout_id>'))"
+  },
+  "case_reference": {
+    "mode": "frozen_reference",
+    "decision_priority": "90/10",
+    "success_role": "primary_judgment",
+    "failure_role": "risk_review_and_refinement",
+    "initial_case_ids": []
+  },
+  "freeze": {
+    "source_sha256": {},
+    "config_sha256": {},
+    "layout_sha256": null,
+    "evaluator_version": "native ShakeTaskController.is_success",
+    "allowed_control_modules": [
+      "move_tcp_pose",
+      "open_gripper",
+      "close_gripper",
+      "hold"
+    ],
+    "online_parameter_rules": {
+      "grasp": "Overhead RGB-D geometry sets the grasp pose and approach.",
+      "shake": "The grasped beaker and tool observations set the anchor and initial direction."
+    }
+  },
+  "accounting": {
+    "development_started_at": null,
+    "first_success_at": null,
+    "development_rounds_used": 0,
+    "excluded_intervals": [],
+    "development_wall_s": null,
+    "test_wall_s": null
+  },
+  "episodes": [],
+  "report": {
+    "successes": null,
+    "valid_tests": 0,
+    "incomplete_tests": null,
+    "confidence_interval_95": null,
+    "visual_review_source": "self_reviewed"
+  }
+}
