@@ -2,6 +2,10 @@
 
 平台分支实现 [平台接入接口](PLATFORM_ADAPTER.md)，并提供 `adapter`、工具变换 `tool`、配置身份 `identity` 和任务评估器。把以下代码放在平台分支自己的入口文件，使用该平台的布局编号和判据。
 
+## 最小任务骨架
+
+从项目根目录执行 `python -m examples.minimal_task demo --directory results/my_first_run`。使用新目录或空目录，示例会自行生成标定、开发证据、冻结记录和测试报告。也可按阶段使用 `inspect`、`calibrate`、`development`、`test test_near`、`test test_far` 和 `status`，各命令使用同一个 `--directory`。`demo` 会将汇总写到 `run/summary.json`，`status` 会从现有回合生成最新汇总。二次开发时用本平台实现替换示例的 `MockPlatform`，并实现本任务的策略、评估和审图。
+
 ## 空载标定
 
 在检查过安全空间的空场景中，模型或开发者指定探针方向和幅度。身份记录包含平台、机器人、适配器版本，以及实际资产、驱动和物理配置标识或哈希。
@@ -47,7 +51,18 @@ def policy(session):
 
 从图像选目标时，用 `point_from_pixel()` 或 `point_from_region()` 得到世界坐标和来源 `measurement_id`。同一观测令牌用于一次显式动作或一个完整计划。仿真步已推进、令牌已使用或获取了新观测时，旧令牌会失效。抓取失败后，调用方重新观测并决定是否在声明的上限内重试。
 
+有回合预算时，单臂和双臂观测都返回 `remaining_sim_s`。模型据此为退离和稳定核验保留时间。
+
 `execute_plan()` 按给定列表执行，首个失败之后结束该计划和当回合的动作权限。可使用 [组合动作](../robot_base/actions.py) 的 `grasp_actions()` 或 `release_actions()`，由模型填写接近、抓取、放置与退离坐标，填入姿态和速度。夹爪闭合之后仍要明确发出抬升动作并看图确认；释放后核对退离和稳定。动作反馈包含请求参数、观测号、起止实测 TCP、物理用时、执行状态和停止原因。
+
+### 让外部 Agent 交互
+
+完成本地 `inspect` 与 `calibrate` 后，可用 `python -m examples.minimal_task development --interactive --directory results/my_agent_run` 创建交互式实验。实验记录会保存交互模式，随后使用相同目录执行 `development` 或 `test` 即可继续。为新平台接入时，可复用 `AgentPolicy` 和 `exchange_files`，在每个回合自己的目录中交换消息。
+
+- 打开 `agent/decision_000.request.json`，查看 `observation.cameras` 引用的实际 RGB，结合深度、位姿、剩余时间和 `previous_feedback` 决策。模拟示例以 PPM 文件表示合成的目标标记，平台接入时使用其可查看的 RGB 文件格式。
+- 用原子写入提交同名 `.response.json`。填写当前 `measurement_id`、`viewed_images` 路径列表和 `reason`。下达动作时再提供 `actions`，每项为 `{"name": "公共动作名", "parameters": {...}}`。双臂另填 `arm`。结束策略时填 `"finish": true`。
+- 根据 `review.request.json` 重新审图，提交 `review.response.json`，填写本次测量号、图像路径、理由和 `verdict`。示例任务的判定值为 `target_verified` 或 `target_unverified`。示例交互审核记为 `self_reviewed`。
+- 等待回复的墙钟超时独立记录。平台在等待过程中保持仿真时钟，任务仍按平台原始仿真时限计分。
 
 ## 开发、冻结和独立测试
 

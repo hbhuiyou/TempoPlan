@@ -83,6 +83,12 @@ class EpisodeAdapter(ObservationAdapter, Protocol):
         ...
 
 
+class TaskDeadlineAdapter(Protocol):
+    def task_deadline_s(self, layout_id: str) -> float:
+        """Read the platform's original task duration without resetting the scene."""
+        ...
+
+
 @dataclass(frozen=True)
 class ForceCommand:
     direction_world: Sequence[float]

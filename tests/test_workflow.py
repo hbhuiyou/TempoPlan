@@ -396,6 +396,10 @@ class ExperimentTests(unittest.TestCase):
         summary = Experiment(self.root / "run", self.root).summary()
         self.assertEqual((summary["successes"], summary["scored_tests"], summary["incomplete_tests"]), (1, 1, 1))
         self.assertEqual(summary["development_rounds"], 1)
+        self.assertEqual(summary["started_tests"], 1)
+        self.assertEqual(summary["test_sim_measured_attempts"], 1)
+        self.assertEqual(summary["test_sim_s"], formal["elapsed_sim_s"])
+        self.assertGreaterEqual(summary["calibration_wall_s"], 0.)
         with self.assertRaisesRegex(ValueError, "already been attempted"):
             self.run_episode("test", "formal_a")
 
@@ -413,6 +417,7 @@ class ExperimentTests(unittest.TestCase):
     def test_original_deadline_blocks_long_development_motion(self):
         def long_action(session):
             obs = session.observe()
+            self.assertAlmostEqual(obs["remaining_sim_s"], .5)
             result = session.execute(Action("hold", {"seconds": .7}), measurement_id=obs["measurement_id"])
             if result["status"] == "time_limit":
                 self.assertLessEqual(result["elapsed_sim_s"], .5 + 1e-9)
@@ -423,6 +428,31 @@ class ExperimentTests(unittest.TestCase):
         self.assertFalse((self.root / "run/freeze.json").exists())
         self.assertFalse(record["score"]["success_within_original_deadline"])
         self.assertLessEqual(record["score"]["elapsed_sim_s"], .5 + 1e-9)
+        self.assertEqual(self.experiment.summary()["development_failures_by_category"], {"time_limit": 1})
+
+    def test_platform_deadline_mismatch_stops_before_reset(self):
+        self.platform.task_deadline_s = lambda _: .75
+        with self.assertRaisesRegex(ValueError, "Original deadline for practice"):
+            self.run_episode("development", "practice")
+        self.assertEqual(self.platform.layout_ids, [])
+
+    def test_report_distinguishes_infrastructure_failure_after_start(self):
+        self.run_episode("development", "practice")
+        evaluate = self.platform.evaluate
+
+        def interrupted_evaluator():
+            raise InfrastructureError("lost simulator during evaluation")
+
+        self.platform.evaluate = interrupted_evaluator
+        attempt = self.run_episode("test", "formal_a")
+        self.assertEqual(attempt["status"], "infrastructure_error")
+        self.assertEqual(attempt["failure_category"], "infrastructure_after_start")
+        summary = self.experiment.summary()
+        self.assertEqual((summary["started_tests"], summary["scored_tests"], summary["successes"]), (1, 0, 0))
+        self.assertEqual(summary["test_failures_by_category"], {"infrastructure_after_start": 1})
+        self.platform.evaluate = evaluate
+        self.assertEqual(self.run_episode("test", "formal_a")["status"], "completed")
+        self.assertEqual(self.experiment.summary()["started_tests"], 1)
 
     def test_refuses_an_unfrozen_policy_before_reset(self):
         self.run_episode("development", "practice")

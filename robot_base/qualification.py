@@ -3,6 +3,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import time
 
 import numpy as np
 
@@ -36,6 +37,7 @@ def calibrate(
     gripper=False, gripper_tolerance=.06,
 ):
     """Run caller-selected probes in a prechecked empty scene and persist measured evidence."""
+    started = time.monotonic()
     identity = _identity(arm, platform)
     fingerprint = _fingerprint(identity)
     for value in (position_tolerance_m, orientation_tolerance_rad, gripper_tolerance):
@@ -99,6 +101,7 @@ def calibrate(
         "orientation_tolerance_rad": orientation_tolerance_rad,
         "gripper_tolerance": gripper_tolerance, "motion_passed": motion_passed,
         "gripper_passed": gripper_passed,
+        "wall_s": time.monotonic() - started,
     })
     certificate = directory / "qualification.json"
     write_json(certificate, {

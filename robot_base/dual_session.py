@@ -13,7 +13,7 @@ class DualRobotSession(RobotSession):
         controllers = tuple(arms.values())
         if controllers[0].adapter is controllers[1].adapter:
             raise ValueError("Each arm needs its own arm adapter")
-        super().__init__(controllers[0], observer, record=record)
+        super().__init__(controllers[0], observer, deadline_sim_s=deadline_sim_s, record=record)
         self._arms = {
             name: RobotSession(
                 controller, observer, allow_gripper=allow_gripper[name],

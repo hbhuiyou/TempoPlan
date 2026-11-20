@@ -128,6 +128,9 @@ class RobotSession:
                  for view, frame in cameras.items()}
         event = {"event": "observation", "measurement_id": measurement_id,
                  "sim_time_s": timestamp, "views": list(views), "tcp_pose": pose, "files": files}
+        if self._deadline_sim_s is not None:
+            remaining = max(0., self._deadline_sim_s - timestamp)
+            observation["remaining_sim_s"] = event["remaining_sim_s"] = remaining
         if include_contacts:
             event["contacts"] = contacts
         self._emit(event)

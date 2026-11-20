@@ -1,4 +1,5 @@
 """Portable development, freeze and held-out evaluation with durable run records."""
+from collections import Counter
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
@@ -17,6 +18,7 @@ from .adapter import EpisodeAdapter, InfrastructureError
 from .dual_session import DualRobotSession
 from .evaluation import score_episode, wilson_interval
 from .io import json_default, sha256, write_json
+from .preflight import check_task_deadline
 from .qualification import verify_qualification
 from .session import RobotSession
 
@@ -79,6 +81,21 @@ def _policy_identity(policy):
             "sha256": hashlib.sha256(source.encode("utf-8")).hexdigest()}
 
 
+def _failed_episode_category(row):
+    score = row.get("score", {})
+    if row["status"] == "running" or score.get("success_within_original_deadline"):
+        return None
+    if "failure_category" in row:
+        return row["failure_category"]
+    if row["status"] != "completed":
+        return row["status"]
+    if not row.get("evaluator", {}).get("passed"):
+        return "task_evaluator"
+    if not score.get("visual_passed"):
+        return "visual_review"
+    return "unclassified"
+
+
 class Experiment:
     def __init__(self, directory, project_root):
         self.directory = Path(directory).resolve(strict=True)
@@ -101,12 +118,18 @@ class Experiment:
                 raise ValueError("Each arm needs a separate calibration directory")
         else:
             qualification = cls._qualification_path(root, qualification)
+        certificates = qualification.values() if isinstance(qualification, dict) else (qualification,)
+        calibration_times = [_read((root / path).with_name("probes.json")).get("wall_s")
+                             for path in certificates]
+        calibration_wall_s = (sum(calibration_times) if all(value is not None for value in calibration_times)
+                              else None)
         json.dumps(asdict(spec), allow_nan=False)
         directory.mkdir(parents=True, exist_ok=False)
         instance = cls(directory, root)
         write_json(directory / "experiment.json", {
             "spec": asdict(spec), "source_files": files,
             "qualification": qualification,
+            "calibration_wall_s": calibration_wall_s,
             "development_started_epoch": time.time(),
         })
         write_json(directory / "pauses.json", [])
@@ -192,7 +215,7 @@ class Experiment:
             if not directory.is_relative_to(self.directory / "episodes"):
                 raise ValueError("Interrupted episode path escapes the experiment")
             episode.update(status="execution_error" if episode["evaluation_started"] else "infrastructure_error",
-                           reason=reason, finished_epoch=time.time())
+                           failure_category="interrupted", reason=reason, finished_epoch=time.time())
             write_json(directory / "episode.json", episode)
 
     def freeze(self):
@@ -241,6 +264,7 @@ class Experiment:
     def run(self, phase, layout_id, *, arm, platform: EpisodeAdapter, identity,
             policy, review, force=None, contacts=None):
         """Run one layout with a single controller or two named, calibrated controllers."""
+        started = time.monotonic()
         with self._lock():
             definition_file = self.directory / "experiment.json"
             definition = _read(definition_file)
@@ -264,6 +288,7 @@ class Experiment:
                 raise ValueError("Use development or test phase")
             if layout_id not in layouts:
                 raise ValueError("Layout was not declared for this phase")
+            check_task_deadline(platform, layout_id, budget)
             same = [row for row in previous if row["phase"] == phase and row["layout_id"] == layout_id]
             if any(row["status"] == "running" for row in same):
                 raise ValueError("Reconcile the interrupted episode before starting another")
@@ -309,7 +334,6 @@ class Experiment:
                 prepared = Path(temporary)
                 write_json(prepared / "episode.json", episode)
                 prepared.rename(directory)
-            started = time.monotonic()
             failure = None
             session = None
             try:
@@ -324,6 +348,8 @@ class Experiment:
                     event["recorded_utc"] = _utc(time.time())
                     with (directory / "events.jsonl").open("a", encoding="utf-8") as stream:
                         stream.write(json.dumps(event, ensure_ascii=False, allow_nan=False, default=json_default) + "\n")
+                    if event["event"] == "action" and not event["success"]:
+                        episode.update(failure_category=event["status"], reason=event["stop_reason"])
 
                 options = dict(
                     record=record, allow_gripper=allow_gripper,
@@ -335,6 +361,10 @@ class Experiment:
                     session = RobotSession(arm, platform, force=force, contacts=contacts, **options)
                 policy(session)
                 before_evaluation = float(platform.sim_time_s())
+                elapsed = before_evaluation - initial_sim_s
+                if not math.isfinite(elapsed) or elapsed < 0:
+                    raise InfrastructureError("Platform returned an invalid elapsed simulation time")
+                episode["elapsed_sim_s"] = elapsed
                 native = platform.evaluate()
                 visual = review(session.observe)
                 if platform.sim_time_s() != before_evaluation:
@@ -348,15 +378,24 @@ class Experiment:
                     raise ValueError("Experiment conditions or sources changed during execution")
                 episode["score"] = score_episode(
                     evaluator_passed=native["passed"], action_error=session.action_failed,
-                    elapsed_sim_s=before_evaluation - initial_sim_s, original_deadline_s=spec.original_deadline_s,
+                    elapsed_sim_s=elapsed, original_deadline_s=spec.original_deadline_s,
                     development_budget_s=spec.development_budget_s, visual_verdict=visual.verdict,
                     required_verdict=spec.required_verdict, visual_evidence=visual.evidence, review_source=visual.source,
                 )
                 episode.update(status="completed", evaluator=native, visual_review=asdict(visual),
                                visual_evidence_sha256={path.relative_to(directory).as_posix(): sha256(path)
                                                        for path in evidence})
+                if not episode["score"]["deadline_met"]:
+                    episode.update(failure_category="time_limit", reason="Original task deadline exceeded")
+                elif not session.action_failed and not episode["score"]["success_within_original_deadline"]:
+                    if not native["passed"]:
+                        episode.update(failure_category="task_evaluator", reason=native.get("reason"))
+                    else:
+                        episode.update(failure_category="visual_review", reason=visual.verdict)
             except InfrastructureError as exc:
-                episode.update(status="infrastructure_error", reason=str(exc))
+                stage = "after_start" if episode["evaluation_started"] else "before_start"
+                episode.update(status="infrastructure_error", failure_category=f"infrastructure_{stage}",
+                               reason=str(exc))
             except Exception as exc:
                 episode.update(status="execution_error", reason=str(exc))
                 failure = exc
@@ -384,6 +423,11 @@ class Experiment:
                    row["status"] in {"completed", "execution_error"}]
         successes = sum(bool(row.get("score", {}).get("success_within_original_deadline")) for row in counted)
         planned = len(definition["spec"]["test_layouts"])
+        test_sim_times = [elapsed for row in tests
+                          if (elapsed := row.get("elapsed_sim_s", row.get("score", {}).get("elapsed_sim_s"))) is not None]
+        test_failures = Counter(category for row in tests if (category := _failed_episode_category(row)) is not None)
+        development_failures = Counter(category for row in episodes if row["phase"] == "development"
+                                       and (category := _failed_episode_category(row)) is not None)
         return {
             "first_success": first["run"] if first else None,
             "development_started_utc": _utc(start),
@@ -393,6 +437,12 @@ class Experiment:
             "development_wall_s": max(0, end - start - pause_s),
             "first_success_wall_s": max(0, end - start - pause_s) if first else None,
             "paused_wall_s": pause_s, "test_wall_s": sum(row.get("wall_s", 0.) for row in tests),
+            "calibration_wall_s": definition.get("calibration_wall_s"),
+            "test_sim_s": sum(test_sim_times) if test_sim_times else None,
+            "test_sim_measured_attempts": len(test_sim_times),
+            "development_failures_by_category": dict(sorted(development_failures.items())),
+            "test_failures_by_category": dict(sorted(test_failures.items())),
+            "started_tests": len({row["layout_id"] for row in tests if row["evaluation_started"]}),
             "planned_tests": planned, "scored_tests": len(counted), "successes": successes,
             "incomplete_tests": planned - len(counted),
             "infrastructure_failures": sum(row["status"] == "infrastructure_error" for row in tests),

@@ -61,6 +61,7 @@ if not result["settled"]:
 - 提供 `camera_views`、`sim_time_s()` 和 `capture(views)`。捕获返回以视角名为键的字典，每个视角可提供 `rgb`、`depth_m` 和标定参数。图像和机器人状态取自同一仿真步，读取时保持仿真时钟稳定。
 - 正式运行器调用 `reset(layout_id, episode_directory)` 加载布局。平台可以在该回合目录保存图像和深度证据，`capture()` 返回实际文件路径。不同观测使用不同路径，便于通过日志及最终审核追溯。
 - `evaluate()` 返回至少包含 `passed` 和 `reason` 的字典，保持物理时钟稳定。平台在发生可解释的启动或通信故障时抛出 `InfrastructureError`。超出运动能力时使用 `MotionLimitError`，用于在动作反馈中标明限制。
+- 新接入实现 `task_deadline_s(layout_id)`，直接读取原生任务配置并返回秒数，读取过程保持场景不变。`inspect_platform()` 要求此接口，接入检查会重置指定检查场景并读取能力、同步观测和评估器结果。提供此接口的平台在 `Experiment.run()` 重置前核对申报时限。已有适配器可继续使用 `Experiment`，时限由调用方从平台配置填入。
 - 力控和接触感知通过显式的 `ForceAdapter`、`ContactAdapter` 提供。力控命令以世界系单位方向、牛顿、最大行程和最大仿真持续时间表达，平台负责逐步落实限制。接触读数只包含允许公开的传感器数据。
 - 支持关节姿态约束的平台声明 `supports_joint_posture = True`，逐步检查笛卡尔命令携带的 `joint_bounds_rad`。每条约束为关节名和弧度上下限，目标受限时返回明确原因。
 

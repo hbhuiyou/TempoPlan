@@ -22,13 +22,15 @@ def score_episode(
         raise ValueError("Declare a visual verdict before scoring")
     visual_passed = visual_verdict == required_verdict and bool(visual_evidence)
     complete = bool(evaluator_passed and not action_error and visual_passed)
+    deadline_met = elapsed_sim_s <= original_deadline_s + 1e-6
     return {
         "complete": complete,
         "elapsed_sim_s": elapsed_sim_s,
+        "deadline_met": deadline_met,
         "review_source": review_source,
         "visual_passed": visual_passed,
-        "success_within_original_deadline": complete and elapsed_sim_s <= original_deadline_s + 1e-6,
-        "success_within_development_budget": complete and elapsed_sim_s <= original_deadline_s + 1e-6,
+        "success_within_original_deadline": complete and deadline_met,
+        "success_within_development_budget": complete and deadline_met,
     }
 
 
