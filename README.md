@@ -61,6 +61,7 @@ git switch -c Base-Platform Base
 | [docs/PLATFORM_ADAPTER.md](docs/PLATFORM_ADAPTER.md) | 适配器接口、坐标与单位、接入检查顺序 |
 | [docs/DEVELOPMENT_AND_TESTING.md](docs/DEVELOPMENT_AND_TESTING.md) | 开发、首次成功冻结与独立测试流程 |
 | [docs/WORKFLOW.md](docs/WORKFLOW.md) | 标定、观测、动作与实验的运行示例 |
+| [docs/DUAL_ARM_WORKFLOW.md](docs/DUAL_ARM_WORKFLOW.md) | 双臂固定与装配任务模板 |
 | [docs/experiment.template.json](docs/experiment.template.json) | 实验记录模板 |
 
 开发任务前请确认已在空载场景完成标定，并在正式测试前冻结源码、配置、模型、提示词和模块选择规则。每个回合写入独立目录，动作、观测和图像证据一并保留，统计与失败原因都可回溯。

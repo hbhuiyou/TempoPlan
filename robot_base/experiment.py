@@ -14,6 +14,7 @@ from tempfile import TemporaryDirectory
 import time
 
 from .adapter import EpisodeAdapter, InfrastructureError
+from .dual_session import DualRobotSession
 from .evaluation import score_episode, wilson_interval
 from .io import json_default, sha256, write_json
 from .qualification import verify_qualification
@@ -90,15 +91,22 @@ class Experiment:
         files = sorted({cls._inside(root, name).relative_to(root).as_posix() for name in source_files})
         if not files:
             raise ValueError("Declare the files to freeze, including platform and task configuration")
-        qualification = Path(qualification).resolve(strict=True)
-        cls._inside(root, qualification)
-        cls._inside(root, qualification.parent / "probes.json")
+        if isinstance(qualification, dict):
+            if len(qualification) != 2 or any(not isinstance(name, str) or not name.strip()
+                                             for name in qualification):
+                raise ValueError("Declare one qualification for each of two named arms")
+            qualification = {name: cls._qualification_path(root, path)
+                             for name, path in qualification.items()}
+            if len({Path(path).parent for path in qualification.values()}) != 2:
+                raise ValueError("Each arm needs a separate calibration directory")
+        else:
+            qualification = cls._qualification_path(root, qualification)
         json.dumps(asdict(spec), allow_nan=False)
         directory.mkdir(parents=True, exist_ok=False)
         instance = cls(directory, root)
         write_json(directory / "experiment.json", {
             "spec": asdict(spec), "source_files": files,
-            "qualification": qualification.relative_to(root).as_posix(),
+            "qualification": qualification,
             "development_started_epoch": time.time(),
         })
         write_json(directory / "pauses.json", [])
@@ -110,6 +118,12 @@ class Experiment:
         if not path.is_relative_to(root) or not path.is_file():
             raise ValueError(f"Expected a regular project file: {name}")
         return path
+
+    @classmethod
+    def _qualification_path(cls, root, name):
+        path = cls._inside(root, Path(name).resolve(strict=True))
+        cls._inside(root, path.parent / "probes.json")
+        return path.relative_to(root).as_posix()
 
     @contextmanager
     def _lock(self):
@@ -127,9 +141,11 @@ class Experiment:
             yield
 
     def _sources(self, definition):
-        qualification = self._inside(self.root, definition["qualification"])
-        paths = [*definition["source_files"], definition["qualification"],
-                 (qualification.parent / "probes.json").relative_to(self.root).as_posix()]
+        qualification = definition["qualification"]
+        paths = list(definition["source_files"])
+        for name in qualification.values() if isinstance(qualification, dict) else (qualification,):
+            path = self._inside(self.root, name)
+            paths.extend((path, path.parent / "probes.json"))
         files = [self._inside(self.root, name) for name in paths]
         return {path.relative_to(self.root).as_posix(): sha256(path) for path in files}
 
@@ -224,7 +240,7 @@ class Experiment:
 
     def run(self, phase, layout_id, *, arm, platform: EpisodeAdapter, identity,
             policy, review, force=None, contacts=None):
-        """Run one declared layout. Policy receives only public session operations."""
+        """Run one layout with a single controller or two named, calibrated controllers."""
         with self._lock():
             definition_file = self.directory / "experiment.json"
             definition = _read(definition_file)
@@ -254,10 +270,28 @@ class Experiment:
             if phase == "test" and (any(row["status"] != "infrastructure_error" for row in same)
                                     or len(same) > spec.max_infrastructure_retries):
                 raise ValueError("Formal layout has already been attempted under its retry rule")
-            certificate = verify_qualification(
-                self._inside(self.root, definition["qualification"]), arm, identity,
-                require_gripper=spec.require_gripper,
-            )
+            qualification = definition["qualification"]
+            dual = isinstance(qualification, dict)
+            if dual:
+                if (not isinstance(arm, dict) or not isinstance(identity, dict) or
+                        arm.keys() != qualification.keys() or identity.keys() != qualification.keys()):
+                    raise ValueError("Controller, identity and qualification arm names must match")
+                if force is not None or contacts is not None:
+                    raise ValueError("Dual-arm sessions support Cartesian and gripper commands")
+                allow_gripper = {
+                    name: verify_qualification(
+                        self._inside(self.root, path), arm[name], identity[name],
+                        require_gripper=spec.require_gripper,
+                    )["gripper_passed"]
+                    for name, path in qualification.items()
+                }
+            else:
+                if isinstance(arm, dict):
+                    raise ValueError("Two arm controllers require two named qualifications")
+                allow_gripper = verify_qualification(
+                    self._inside(self.root, qualification), arm, identity,
+                    require_gripper=spec.require_gripper,
+                )["gripper_passed"]
             run = Path("episodes") / phase / layout_id / f"attempt_{len(same):03d}"
             directory = self.directory / run
             episode_path = directory / "episode.json"
@@ -291,11 +325,14 @@ class Experiment:
                     with (directory / "events.jsonl").open("a", encoding="utf-8") as stream:
                         stream.write(json.dumps(event, ensure_ascii=False, allow_nan=False, default=json_default) + "\n")
 
-                session = RobotSession(
-                    arm, platform, force=force, contacts=contacts, record=record,
-                    allow_gripper=certificate["gripper_passed"], max_grasp_attempts=spec.max_grasp_attempts,
-                    deadline_sim_s=initial_sim_s + budget,
+                options = dict(
+                    record=record, allow_gripper=allow_gripper,
+                    max_grasp_attempts=spec.max_grasp_attempts, deadline_sim_s=initial_sim_s + budget,
                 )
+                if dual:
+                    session = DualRobotSession(arm, platform, **options)
+                else:
+                    session = RobotSession(arm, platform, force=force, contacts=contacts, **options)
                 policy(session)
                 before_evaluation = float(platform.sim_time_s())
                 native = platform.evaluate()

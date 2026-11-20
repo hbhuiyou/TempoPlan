@@ -5,10 +5,13 @@ import unittest
 
 import numpy as np
 
+from examples.dual_arm_assembly import ArmPlan, DualArmAssemblyPolicy, axial_step
 from robot_base.actions import grasp_actions, offset_point, release_actions
 from robot_base.adapter import ArmState, InfrastructureError, MotionLimitError
 from robot_base.controller import ContinuousController
+from robot_base.dual_session import DualRobotSession
 from robot_base.experiment import Experiment, ExperimentSpec, VisualReview
+from robot_base.geometry import rotation
 from robot_base.perception import point_from_pixel
 from robot_base.qualification import calibrate, verify_qualification
 from robot_base.session import Action, RobotSession
@@ -197,6 +200,86 @@ class SessionTests(unittest.TestCase):
                             for command in self.platform.commands))
 
 
+class SecondArm(SimulatedPlatform):
+    def __init__(self, scene):
+        self.scene = scene
+        super().__init__(scene.dt)
+
+    def step(self, command):
+        super().step(command)
+        self.scene.ticks += 1
+
+    def set_gripper(self, *, closed):
+        super().set_gripper(closed=closed)
+        self.scene.ticks += 1
+
+
+class DualArmTests(unittest.TestCase):
+    def setUp(self):
+        self.scene = SimulatedPlatform(dt=.01)
+        self.peer = SecondArm(self.scene)
+        self.arms = {
+            name: ContinuousController(adapter, TOOL, gripper=adapter)
+            for name, adapter in (("fixture", self.scene), ("assembly", self.peer))
+        }
+        self.events = []
+        self.session = DualRobotSession(
+            self.arms, self.scene, allow_gripper={"fixture": True, "assembly": True},
+            max_grasp_attempts=1, deadline_sim_s=.03, record=self.events.append,
+        )
+
+    def test_both_arms_share_measurement_time_and_failure(self):
+        observation = self.session.observe(["inspection"])
+        self.assertEqual(set(observation["arms"]), set(self.arms))
+        self.assertEqual(self.events[-1]["arms"], observation["arms"])
+        action = Action("hold", {"seconds": .02})
+        token = observation["measurement_id"]
+        self.assertTrue(self.session.execute(action, arm="assembly", measurement_id=token)["success"])
+        self.assertEqual(len(self.scene.commands), 0)
+        self.assertEqual(len(self.peer.commands), 2)
+        with self.assertRaisesRegex(ValueError, "measurement_id"):
+            self.session.execute(action, arm="fixture", measurement_id=token)
+        token = self.session.observe()["measurement_id"]
+        report = self.session.execute(action, arm="fixture", measurement_id=token)
+        self.assertEqual(report["status"], "time_limit")
+        self.assertAlmostEqual(self.scene.sim_time_s(), .03)
+        self.assertEqual([event["arm"] for event in self.events if event["event"] == "action"],
+                         ["assembly", "fixture"])
+        with self.assertRaisesRegex(RuntimeError, "cannot execute"):
+            self.session.execute(action, arm="assembly", measurement_id=self.session.observe()["measurement_id"])
+
+    def test_grasp_attempts_are_counted_per_arm(self):
+        action = Action("close_gripper", {})
+        for arm in self.arms:
+            report = self.session.execute(action, arm=arm,
+                                          measurement_id=self.session.observe()["measurement_id"])
+            self.assertTrue(report["success"])
+        with self.assertRaisesRegex(ValueError, "Grasp attempt limit"):
+            self.session.execute(action, arm="fixture",
+                                 measurement_id=self.session.observe()["measurement_id"])
+
+    def test_axial_step_uses_current_tcp_and_world_axis(self):
+        action = axial_step(self.session.observe(), arm="assembly", axis_world=[0, 0, 2],
+                            turn_rad=np.pi / 2, advance_m=-.01, speed_m_s=.05,
+                            angular_speed_rad_s=.3)
+        self.assertEqual(action.name, "move_tcp_pose")
+        np.testing.assert_allclose(action.parameters["position_world_m"], [0, 0, .09])
+        np.testing.assert_allclose(
+            rotation(action.parameters["quaternion_wxyz"]) @ [1, 0, 0], [0, 1, 0], atol=1e-10,
+        )
+
+    def test_template_stops_after_failed_plan(self):
+        seen = []
+
+        def decide(capabilities, observation, feedback):
+            seen.append((capabilities, observation, feedback))
+            return ArmPlan("fixture", [Action("hold", {"seconds": .1})])
+
+        DualArmAssemblyPolicy(decide, ["inspection"])(self.session)
+        self.assertEqual(len(seen), 1)
+        self.assertTrue(self.session.action_failed)
+
+
 class ExperimentTests(unittest.TestCase):
     def setUp(self):
         self.scratch = tempfile.TemporaryDirectory()
@@ -244,6 +327,53 @@ class ExperimentTests(unittest.TestCase):
         self.qualification.with_name("probes.json").write_text("{}", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "evidence"):
             verify_qualification(self.qualification, self.arm, self.identity)
+
+    def test_dual_template_runs_and_freezes_both_calibrations(self):
+        peer = SecondArm(self.platform)
+        peer_arm = ContinuousController(peer, TOOL, gripper=peer)
+        peer_identity = {**self.identity, "robot": "second arm"}
+        peer_certificate = calibrate(
+            self.root / "peer_calibration", peer_arm, self.platform, peer_identity,
+            translation_world_m=[.01, 0., 0.], rotation_vector_world_rad=[0., 0., .03],
+            speed_m_s=.1, angular_speed_rad_s=.5, position_tolerance_m=.005,
+            orientation_tolerance_rad=.02, gripper=True,
+        )
+        reset = self.platform.reset
+
+        def reset_both(layout, directory):
+            reset(layout, directory)
+            peer.reset_state()
+
+        self.platform.reset = reset_both
+        spec = ExperimentSpec(("dev",), ("formal",), .5, .5, "goal_verified",
+                              {"model": "test-model"}, require_gripper=True)
+        qualifications = {"fixture": self.qualification, "assembly": peer_certificate}
+        experiment = Experiment.create(
+            self.root / "dual_run", self.root, spec, source_files=[self.source],
+            qualification=qualifications,
+        )
+
+        def decide(capabilities, observation, feedback):
+            self.assertEqual(set(capabilities["arms"]), set(qualifications))
+            for name, pose in observation["arms"].items():
+                if pose["gripper_opening"] == [1.]:
+                    return ArmPlan(name, [Action("close_gripper", {})])
+            self.assertEqual(feedback[-1]["arm"], "assembly")
+            return None
+
+        options = dict(
+            arm={"fixture": self.arm, "assembly": peer_arm},
+            identity={"fixture": self.identity, "assembly": peer_identity}, platform=self.platform,
+            policy=DualArmAssemblyPolicy(decide, ["inspection"]), review=self.review,
+        )
+        result = experiment.run("development", "dev", **options)
+        self.assertTrue(result["score"]["success_within_original_deadline"])
+        frozen = json.loads((experiment.directory / "freeze.json").read_text(encoding="utf-8"))
+        for path in qualifications.values():
+            self.assertIn(path.relative_to(self.root).as_posix(), frozen["sources"])
+            self.assertIn(path.with_name("probes.json").relative_to(self.root).as_posix(), frozen["sources"])
+        formal = experiment.run("test", "formal", **options)
+        self.assertTrue(formal["score"]["success_within_original_deadline"])
 
     def test_development_freezes_then_formal_scores_once_with_evidence(self):
         with self.assertRaisesRegex(ValueError, "freeze"):
