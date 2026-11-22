@@ -86,9 +86,9 @@ def run(platform, args):
                 "tilt_range_deg": [78, 84],
             },
             "case_scope": {
-                "initial_reference": "experiment_v1 through experiment_v13 development cases",
+                "initial_reference": "this experiment's own development episodes and recorded first success",
                 "rolling_reference": "completed cases from this formal test batch only",
-                "excluded": "previous interrupted formal_seed42_30 test batch",
+                "excluded": "test attempts from any other batch",
             },
         },
     )

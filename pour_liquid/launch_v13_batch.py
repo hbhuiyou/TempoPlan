@@ -1,9 +1,16 @@
-"""Launch the frozen experiment_v13 test batch without altering its policy sources."""
+"""Launch the frozen formal test batch for the experiment passed with --experiment."""
 import sys
 
 from pour_liquid import test_batch
 
 
-test_batch.EXPERIMENT = test_batch.ROOT / "results/level2_pour_liquid/experiment_v13"
-sys.argv = ["pour_liquid.test_batch", *sys.argv[1:]]
-test_batch.main()
+def main():
+    if "--experiment" not in sys.argv[1:]:
+        raise SystemExit(
+            "Pass --experiment results/<experiment>; see AGENTS.md for the success-record gate.")
+    sys.argv = ["pour_liquid.test_batch", *sys.argv[1:]]
+    test_batch.main()
+
+
+if __name__ == "__main__":
+    main()

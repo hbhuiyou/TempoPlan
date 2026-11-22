@@ -1,4 +1,9 @@
-"""Execute the predeclared rolling-reference native-evaluator test batch."""
+"""Execute the predeclared rolling-reference native-evaluator test batch.
+
+The batch never depends on author archives: the case reference defaults to this
+experiment's own development episodes, and a formal run is refused until the
+experiment records a verifiable first success.
+"""
 import argparse
 import hashlib
 import json
@@ -14,8 +19,6 @@ from pour_liquid.case_memory import build_casebook, episode_case, load_developme
 
 
 ROOT = Path(__file__).resolve().parents[1]
-EXPERIMENT = ROOT / "results/level2_pour_liquid/experiment_v12"
-DEVELOPMENT_REFERENCE = ROOT / "results/level2_pour_liquid"
 MASTER_SEED = 42
 COUNT = 30
 NAMESPACE = "LabUtopia-Level2-PourLiquid"
@@ -41,7 +44,30 @@ def collect_test_cases(directory, rows):
     return cases
 
 
+def require_success_record(directory):
+    """Refuse a formal batch unless this experiment records a verifiable first success."""
+    directory = Path(directory)
+    freeze_path = directory / "freeze.json"
+    if not freeze_path.is_file():
+        raise ValueError(
+            "No verifiable development success: freeze.json is missing under " + str(directory)
+            + ". Complete a development episode first, tell the reproducer which route you take, "
+            "and do not run this formal batch before that decision")
+    frozen = json.loads(freeze_path.read_text())
+    first = frozen.get("first_success")
+    if not first:
+        raise ValueError("freeze.json records no first success; complete development before testing")
+    episode_path = directory / first / "episode.json"
+    if not episode_path.is_file():
+        raise ValueError("First-success episode record is missing: " + str(episode_path))
+    episode = json.loads(episode_path.read_text())
+    if not episode.get("score", {}).get("success_within_original_deadline"):
+        raise ValueError("Recorded first success is not within the original deadline: " + first)
+    return frozen
+
+
 def verify_experiment(directory):
+    require_success_record(directory)
     experiment = Experiment(directory, ROOT)
     definition = json.loads((directory / "experiment.json").read_text())
     frozen = experiment._verify_freeze(definition)
@@ -56,21 +82,23 @@ def verify_experiment(directory):
     return experiment, definition
 
 
-def initialize_manifest(directory, definition):
+def initialize_manifest(directory, definition, reference):
     path = directory / "test_manifest.json"
     if path.exists():
         return json.loads(path.read_text())
     manifest = {
-        "protocol": "rolling_completed 90/10 references; prior formal_seed42_30 cases excluded",
+        "protocol": "rolling_completed 90/10 references; case source defaults to this experiment",
         "master_seed": MASTER_SEED,
         "count": COUNT,
         "seed_derivation": definition["spec"]["condition"]["test_seed_protocol"]["derivation"],
         "judgment": "native PickPourTaskController._check_phase_success",
         "source_freeze_sha256": sha256(directory / "freeze.json"),
+        "case_reference": (str(reference.relative_to(ROOT))
+                           if reference.is_relative_to(ROOT) else str(reference)),
         "development_reference_freezes": {
-            path.parent.name: sha256(path)
-            for path in sorted(DEVELOPMENT_REFERENCE.glob("experiment_v*/freeze.json"))
-        },
+            freeze.parent.name: sha256(freeze)
+            for freeze in sorted(reference.glob("experiment_v*/freeze.json"))
+        } or {directory.name: sha256(directory / "freeze.json")},
         "started_at_epoch": time.time(),
         "runs": [{"layout_id": f"test_{index:02d}", "seed": derived_seed(f"test_{index:02d}"),
                   "status": "pending"} for index in range(COUNT)],
@@ -81,18 +109,25 @@ def initialize_manifest(directory, definition):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--experiment", type=Path, required=True,
+                        help="Frozen experiment directory that already records a first success")
+    parser.add_argument("--development-reference", type=Path, default=None,
+                        help="Optional external development archive; default uses this experiment's own episodes")
     parser.add_argument("--start", type=int, default=0)
     parser.add_argument("--end", type=int, default=COUNT)
     args = parser.parse_args()
     if not (0 <= args.start < args.end <= COUNT):
         parser.error("Require 0 <= --start < --end <= 30")
-    directory = EXPERIMENT.resolve()
+    directory = args.experiment.resolve()
+    if not directory.is_relative_to(ROOT):
+        parser.error("--experiment must stay inside the project")
+    reference = args.development_reference.resolve() if args.development_reference else directory
     experiment, definition = verify_experiment(directory)
-    manifest = initialize_manifest(directory, definition)
-    development_cases = load_development_cases(DEVELOPMENT_REFERENCE)
+    manifest = initialize_manifest(directory, definition, reference)
+    development_cases = load_development_cases(reference)
     if not any(case["native_passed"] and case["visual_passed"] and case["within_deadline"]
                for case in development_cases):
-        raise ValueError("No confirmed development success available as the primary reference")
+        raise ValueError("No confirmed development success in the case reference: " + str(reference))
 
     python = os.environ.get("ISAAC_SIM_PYTHON", "/root/isaacsim/python.sh")
     batch_start = time.time()
@@ -106,9 +141,10 @@ def main():
         prior_cases = collect_test_cases(directory, manifest["runs"][:index])
         casebook = build_casebook(development_cases, prior_cases)
         casebook["case_scope"] = {
-            "initial_success_and_risk_cases": "experiment_v1 through experiment_v11 development cases",
-            "rolling_cases": "completed formal tests with lower layout index in experiment_v12",
-            "excluded_cases": "all test attempts in the deleted prior formal_seed42_30 batch",
+            "initial_success_and_risk_cases": ("this experiment's own development episodes"
+                                               if reference == directory else str(reference)),
+            "rolling_cases": "completed formal tests with lower layout index in this batch",
+            "excluded_cases": "test attempts from any other batch",
         }
         casebook_path = input_directory / "casebook.json"
         write_json(casebook_path, casebook)
