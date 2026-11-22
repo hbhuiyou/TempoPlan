@@ -190,12 +190,12 @@ class Experiment:
             write_json(directory / "episode.json", episode)
 
     def freeze(self, *, policy=None):
-        """Freeze own successful development, or explicitly supplied code for testing."""
+        """Freeze the successful development episode."""
         with self._lock():
             self._freeze(_read(self.directory / "experiment.json"), self._first_success(self._episodes()), policy)
 
     def _freeze(self, definition, first, policy=None):
-        if first is None and policy is None:
+        if first is None:
             raise ValueError("Complete a successful development episode before freezing")
         if (self.directory / "freeze.json").exists():
             frozen = self._verify_freeze(definition)
@@ -203,10 +203,10 @@ class Experiment:
                 raise ValueError("Policy callable differs from the frozen policy")
             return
         sources = self._sources(definition)
-        if first is not None and (sources != first["source_hashes"] or
-                                  first["definition_sha256"] != sha256(self.directory / "experiment.json")):
+        if (sources != first["source_hashes"] or
+                first["definition_sha256"] != sha256(self.directory / "experiment.json")):
             raise ValueError("Experiment conditions or files changed after first success")
-        policy_identity = first["policy"] if first is not None else _policy_identity(policy)
+        policy_identity = first["policy"]
         if policy is not None and policy_identity != _policy_identity(policy):
             raise ValueError("Policy callable differs from the successful development policy")
         snapshot = self.directory / "source_snapshot"
@@ -221,8 +221,8 @@ class Experiment:
             if sha256(path) != digest:
                 raise ValueError(f"Source changed while copying: {name}")
         write_json(self.directory / "freeze.json", {
-            "first_success": first["run"] if first is not None else None,
-            "origin": "own_development" if first is not None else "provided_code",
+            "first_success": first["run"],
+            "origin": "own_development",
             "frozen_epoch": time.time(),
             "definition_sha256": sha256(self.directory / "experiment.json"),
             "sources": sources, "policy": policy_identity,
@@ -233,6 +233,8 @@ class Experiment:
         if not path.is_file():
             raise ValueError("Create a code freeze or complete and freeze development before formal evaluation")
         frozen = _read(path)
+        if frozen.get("first_success") is None:
+            raise ValueError("This freeze has no development success; provided-code testing was removed")
         if (frozen["definition_sha256"] != sha256(self.directory / "experiment.json") or
                 frozen["sources"] != self._sources(definition)):
             raise ValueError("Frozen experiment conditions or files changed")
@@ -372,7 +374,6 @@ class Experiment:
         first = self._first_success(episodes)
         freeze_path = self.directory / "freeze.json"
         frozen = _read(freeze_path) if freeze_path.exists() else {}
-        direct_test = frozen.get("origin") == "provided_code"
         paused = _read(self.directory / "pauses.json")
         start = definition["development_started_epoch"]
         end = first["finished_epoch"] if first else frozen.get("frozen_epoch", time.time())
@@ -384,17 +385,16 @@ class Experiment:
         first_test_success = min(
             (row for row in counted if row.get("score", {}).get("success_within_original_deadline")),
             key=lambda row: row["finished_epoch"], default=None)
-        development_ran = any(row["phase"] == "development" for row in episodes)
         planned = len(definition["spec"]["test_layouts"])
         return {
             "first_success": first["run"] if first else None,
             "first_test_success": first_test_success["run"] if first_test_success else None,
-            "entry_mode": "provided_code" if direct_test else "development",
+            "entry_mode": "development",
             "development_started_utc": _utc(start),
             "development_rounds": sum(row["evaluation_started"] for row in episodes
                                       if row["phase"] == "development" and row["status"] in
                                       {"completed", "execution_error"}),
-            "development_wall_s": None if direct_test and not development_ran else max(0, end - start - pause_s),
+            "development_wall_s": max(0, end - start - pause_s),
             "first_success_wall_s": max(0, end - start - pause_s) if first else None,
             "paused_wall_s": pause_s, "test_wall_s": sum(row.get("wall_s", 0.) for row in tests),
             "planned_tests": planned, "scored_tests": len(counted), "successes": successes,

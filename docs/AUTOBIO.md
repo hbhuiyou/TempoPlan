@@ -12,19 +12,15 @@
 python -m tasks.thermal_console_v2 calibrate --directory results/my_thermal
 ```
 
-选择自行开发时，运行开发回合。首次完整成功自动冻结当前代码、提示词、配置与本地标定。未成功时，新调用继续创建自己的开发回合。
+运行开发回合。首次完整成功自动冻结当前代码、提示词、配置与本地标定。未成功时，新调用继续创建自己的开发回合。
 
 ```bash
 python -m tasks.thermal_console_v2 development dev_0 --directory results/my_thermal
 ```
 
-选择直接测试发布代码时，在标定后直接冻结。该操作产生源码快照，首次开发成功字段保持为空。
+测试发布代码不提供单独的"直接冻结"入口：必须先跑开发回合，首次完整成功时自动冻结。没有开发成功的实验，`freeze` 会报错，`test` 也会被拒绝。
 
-```bash
-python -m tasks.thermal_console_v2 freeze --directory results/my_thermal
-```
-
-两种入口随后均可测试，并查看进度。默认预先声明 100 个测试种子，从 200 开始；首次创建实验时可用 `--test-count` 修改数量，用 `--test-seed-start` 指定起始种子。
+随后测试并查看进度。默认预先声明 100 个测试种子，从 200 开始；首次创建实验时可用 `--test-count` 修改数量，用 `--test-seed-start` 指定起始种子。
 
 ```bash
 python -m tasks.thermal_console_v2 test test_200 --directory results/my_thermal
@@ -42,18 +38,14 @@ python -m tasks.thermal_decide_v2 0 start --directory results/my_thermal \
 
 ## 离心管转移
 
-同样先生成自己的标定，再选择开发或直接冻结。
+同样先生成自己的标定，再跑开发回合；首次成功后自动冻结。
 
 ```bash
 python -m tasks.transfer_console calibrate --directory results/my_transfer
 python -m tasks.transfer_console development dev_0 --directory results/my_transfer
 ```
 
-直接冻结路线使用下面的命令替代开发命令。
-
-```bash
-python -m tasks.transfer_console freeze --directory results/my_transfer
-```
+没有开发成功时，`freeze` 会报错；测试前必须先取得首次完整成功。
 
 随后进行测试并查看进度。
 
@@ -97,13 +89,13 @@ python -m tasks.screw_tighten_console test test_163480228 \
 
 每轮可按当前观测选择已声明范围内的目标、速度、途经点等参数。参数计算辅助属于提供的代码，Agent 负责实际选点、阶段选择和视觉判断。
 
-修改固定源码、提示词或参数范围后，以新的 `--directory` 建立版本并重新冻结，再继续测试。新正式批次可用 `--test-seed-start 400` 声明与调参测试不同的种子。硬件与控制器匹配时，可通过 `--qualification` 显式复用复现者自己的有效标定。
+修改固定源码、提示词或参数范围后，以新的 `--directory` 建立版本，先跑开发回合取得首次成功（自动冻结），再继续测试。新正式批次可用 `--test-seed-start 400` 声明与调参测试不同的种子。硬件与控制器匹配时，可通过 `--qualification` 显式复用复现者自己的有效标定。
 
 ```bash
-python -m tasks.thermal_console_v2 freeze --directory results/my_thermal_v2 \
+python -m tasks.thermal_console_v2 development dev_0 --directory results/my_thermal_v2 \
   --qualification results/my_thermal/calibration/qualification.json
 ```
 
-各版本的回合和失败保持独立。用来调整参数的测试记录应标记为调参测试；调整完成后的正式泛化成绩使用另行声明的新种子和布局。`summary()` 分别记录开发首次成功和本版本首次测试成功，直接冻结的实验不产生虚构的开发成功记录。
+各版本的回合和失败保持独立。用来调整参数的测试记录应标记为调参测试；调整完成后的正式泛化成绩使用另行声明的新种子和布局。`summary()` 分别记录开发首次成功和本版本首次测试成功；没有开发成功的实验不会被标记为完成。
 
 批量脚本沿用上述本地实验生命周期，热循环仪使用 `python -m tasks.thermal_batch test_200 --directory ...`，转移使用 `python -m tasks.transfer_batch 200 --directory ...`。每次命令启动一个待交互回合。原始 AutoBio 随机化的覆盖范围由平台决定，种子变化本身不能证明仪器位置泛化。

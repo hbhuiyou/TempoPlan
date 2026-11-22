@@ -106,11 +106,13 @@ def main(argv=None):
     if args.phase != 'calibrate':
         exp = Experiment(RUN, ROOT) if RUN.exists() else Experiment.create(
             RUN, ROOT, spec, source_files=files, qualification=QUAL)
-        if args.phase == 'freeze' or (args.phase == 'test' and not (RUN / 'freeze.json').exists()):
+        if args.phase == 'freeze':
             exp.freeze(policy=policy)
         if args.phase == 'freeze':
             print(json.dumps(exp.summary(), ensure_ascii=False, indent=2))
             return
+        if args.phase == 'test' and not (RUN / 'freeze.json').exists():
+            raise ValueError('Complete a development success before testing; this experiment has no freeze.json')
     from platform_adapter.autobio_v2 import AutoBioV2Adapter, AutoBioV2Controller
     init_start = time.time()
     a = AutoBioV2Adapter()

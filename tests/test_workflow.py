@@ -317,35 +317,34 @@ class ExperimentTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "evidence"):
             verify_qualification(self.qualification, self.arm, self.identity)
 
-    def test_provided_code_freeze_runs_without_prior_success(self):
-        def policy(session):
-            observation = session.observe()
-            session.execute(Action("hold", {"seconds": .1}), measurement_id=observation["measurement_id"])
-
-        self.experiment.freeze(policy=policy)
-        self.experiment.freeze(policy=policy)
-        freeze = json.loads((self.root / "run/freeze.json").read_text())
-        self.assertEqual(freeze["origin"], "provided_code")
-        self.assertIsNone(freeze["first_success"])
-        result = self.run_episode("test", "formal_a", policy=policy)
-        self.assertTrue(result["score"]["success_within_original_deadline"])
-        summary = self.experiment.summary()
-        self.assertEqual(summary["development_rounds"], 0)
-        self.assertIsNone(summary["first_success"])
-        self.assertIsNone(summary["development_wall_s"])
-        self.assertEqual(summary["first_test_success"], result["run"])
-        with self.assertRaisesRegex(ValueError, "frozen"):
-            self.run_episode("development", "practice", policy=policy)
-
-    def test_direct_freeze_preserves_qualification_and_source_checks(self):
+    def test_freeze_without_development_success_is_refused(self):
         def policy(session):
             pass
 
-        self.experiment.freeze(policy=policy)
+        with self.assertRaisesRegex(ValueError, "successful development"):
+            self.experiment.freeze(policy=policy)
+        self.assertFalse((self.root / "run/freeze.json").exists())
+        with self.assertRaisesRegex(ValueError, "freeze"):
+            self.run_episode("test", "formal_a", policy=policy)
+        self.assertNotIn("formal_a", self.platform.layout_ids)
+
+    def test_legacy_provided_code_freeze_is_refused(self):
+        (self.root / "run/freeze.json").write_text(
+            json.dumps({"first_success": None, "origin": "provided_code"}), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "provided-code"):
+            self.run_episode("test", "formal_a")
+
+    def test_frozen_qualification_and_source_checks(self):
+        def policy(session):
+            observation = session.observe(["inspection"])
+            session.execute(Action("hold", {"seconds": .02}), measurement_id=observation["measurement_id"])
+
+        developed = self.run_episode("development", "practice", policy=policy)
+        self.assertTrue(developed["score"]["success_within_original_deadline"])
         self.qualification.with_name("probes.json").write_text("{}", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "Frozen"):
             self.run_episode("test", "formal_a", policy=policy)
-        self.assertEqual(self.platform.layout_ids, [])
+        self.assertNotIn("formal_a", self.platform.layout_ids)
 
     def test_development_freezes_then_formal_scores_once_with_evidence(self):
         with self.assertRaisesRegex(ValueError, "freeze"):
