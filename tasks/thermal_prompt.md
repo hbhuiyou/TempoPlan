@@ -25,6 +25,7 @@ No task reset, teleportation, forces or truth access are permitted in policy.
 Formal review is model self_reviewed. Require final visible open lid and
 unlocked handle, gripper release and tool withdrawal, plus native evaluator.
 Use frozen_reference from this agent's own experiment, with success experience
-as the primary reference and failure experience for risk review. A local code
-freeze may precede the first success. Changes to code, prompt or fixed parameters
+as the primary reference and failure experience for risk review. The freeze is
+created automatically by the first success; code cannot be frozen for testing
+before it. Changes to code, prompt or fixed parameters
 start a new version and batch; retain all earlier results.

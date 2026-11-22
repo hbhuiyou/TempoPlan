@@ -71,12 +71,12 @@ python -m tasks.screw_tighten_console status
 
 首次在 45 秒内经原任务评估和视觉审核成功后自动冻结，再用 `python -m tasks.screw_tighten_console test test_200` 开始独立测试。默认正式种子为 200 至 299。创建实验前可用 `--directory`、`--test-count`、`--test-seed-start` 和 `--model` 声明本地条件。中断的回合用 `reconcile` 保留并归类，提供布局 ID、`--interrupted-phase` 和 `--reason`。
 
-需要按 AutoBio 官方评测脚本的随机 episode-seed 方式开展 100 轮测试时，在**同一个新的实验目录**依次执行 `calibrate`、`freeze` 和 `test`。`calibrate` 在该目录下生成两只机械臂各自的 `qualification.json` 和 `probes.json`，供 `freeze` 使用。冻结时根据 master seed 生成 100 个不同的 episode seeds。按 `run/experiment.json` 中的 `test_layouts` 逐项传给 `test`，每个 episode seed 只评估一次。
+需要按 AutoBio 官方评测脚本的随机 episode-seed 方式开展 100 轮测试时，在**同一个新的实验目录**依次执行 `calibrate`、`development` 和 `test`。`calibrate` 在该目录下生成两只机械臂各自的 `qualification.json` 和 `probes.json`。`development` 首次成功时自动冻结，并在创建实验时按 master seed 生成 100 个不同的 episode seeds；没有成功就没有冻结，`test` 会被拒绝。按 `run/experiment.json` 中的 `test_layouts` 逐项传给 `test`，每个 episode seed 只评估一次。
 
 ```bash
 python -m tasks.screw_tighten_console calibrate \
   --directory results/screw_tighten/test_masterseed200_frozen
-python -m tasks.screw_tighten_console freeze \
+python -m tasks.screw_tighten_console development dev_0 \
   --directory results/screw_tighten/test_masterseed200_frozen \
   --master-seed 200 --test-count 100
 python -m tasks.screw_tighten_console test test_163480228 \

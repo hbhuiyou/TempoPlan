@@ -29,8 +29,8 @@ use contact_possible. Full-open does not alone prove object release.
 
 Formal review is self_reviewed. Use frozen_reference from this agent's own
 experiment. Success experience takes priority and failure experience supports
-risk review. Choose development with automatic freezing on first success, or
-freeze the provided code before testing. Record successes from actual runs.
+risk review. Development freezes automatically on first success; provided code
+cannot be frozen for testing before a success. Record successes from actual runs.
 Declare test seeds before execution. Changes to fixed policy parameters require
 a new version and test batch; retain all earlier results.
 
