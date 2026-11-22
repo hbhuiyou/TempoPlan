@@ -186,17 +186,20 @@ packet = execute(
 
 每个 Agent 使用自身本次实验的会话记忆或独立文件记录形成经验。共享源码和任务配方属于共同基线，作者及其他 Agent 的历史结果默认不可见。实验开始时声明记忆保存方式与测试时的更新规则。90/10 表达成功经验优先、失败经验辅助的分析顺序；动作参数由当前观测和冻结规则确定。
 
-`agent_benchmark.study` 是共享配方的九任务正式测试入口。`prepare` 从任务注册表生成目录、时限和布局，再冻结当前源码，准备阶段无需作者的开发账本。它不会产生当前 Agent 的开发回合或首次成功证明。比较独立开发能力时，先完成第 4 节的自身开发与冻结流程。
+`agent_benchmark.study` 是共享配方的九任务入口。`prepare` 从任务注册表生成目录、时限、每任务一个 `dev_0` 布局和 100 个测试布局，再冻结当前源码，准备阶段无需作者的开发账本。`prepare` 本身不产生开发成功；测试前必须对每个任务单独执行 `develop`。比较独立开发能力时，先完成第 4 节的自身开发与冻结流程。
 
-为每个 Agent 和批次指定独立输出目录，在具备 Isaac Python 与 Pipette 环境的项目根目录执行下面的准备命令。准备阶段冻结提供的代码并生成本次测试布局，全部测试记录写入本次目录。
+为每个 Agent 和批次指定独立输出目录，在具备 Isaac Python 与 Pipette 环境的项目根目录执行下面的准备、开发命令。准备阶段冻结提供的代码并生成本次布局，全部开发与测试记录写入本次目录。
 
 ```bash
 /isaac-sim/python.sh -m agent_benchmark.study prepare \
   --study results/agent_benchmark/UNIQUE_EXPERIMENT
+/isaac-sim/python.sh -m agent_benchmark.study develop \
+  --study results/agent_benchmark/UNIQUE_EXPERIMENT \
+  --task pick_up_the_tube
 /isaac-sim/python.sh -m agent_benchmark.study status \
   --study results/agent_benchmark/UNIQUE_EXPERIMENT
 ```
 
-`prepare` 生成实验文件，`run --task TASK_ID --index INDEX --study ...` 才会启动仿真。测试已提供代码时可以直接进入测试阶段。运行器按原评估器和当前视觉证据评分。`--qualification` 可选，使用时指定复现者在本地生成的资格文件。`close_lid_rerun` 是依赖原始归档的专用历史入口，代码发布的独立测试使用 `agent_benchmark.study`。
+`prepare` 生成实验文件，`develop --task TASK_ID` 在该任务的 `dev_0` 上跑开发回合（回合数不限，失败全部保留），取得首次完整成功后才允许 `run --task TASK_ID --index INDEX --study ...` 启动该任务的测试仿真；一个任务的成功不会放行其他任务。运行器按原评估器和当前视觉证据评分。`--qualification` 可选，使用时指定复现者在本地生成的资格文件。`close_lid_rerun` 是依赖原始归档的专用历史入口，代码发布的独立测试使用 `agent_benchmark.study`。
 
 已有原始评估器可能返回笼统的 `timeout`：即使 0 次动作、0 秒仿真，主动结束未完成回合也可能得到此标签。分类必须结合动作轨迹、实际时间和异常，不能只看标签推断“因时限中断”。
