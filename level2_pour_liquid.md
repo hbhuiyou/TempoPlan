@@ -1,6 +1,8 @@
 # LabUtopia Level 2 Pour Liquid 开发台账
 
-## 开发结果
+> **记录范围**：本文数字与开发回合来自作者本地的一次历史运行，证据目录在作者本地 `results/level2_pour_liquid/`，未随仓库发布（仓库 `.gitignore` 排除了 `/results/`）。复现者应按自己的实验目录跑出自己的开发回合与正式批次，结果以自己目录中的 `freeze.json`、`episode.json`、`test_manifest.json`、`native_summary.json` 为准；本文的 10/30 不作为复现判据。
+
+## 开发结果（作者本地历史记录）
 
 第 10 轮首次通过 LabUtopia 原生任务判据。第 11 轮首次同时通过原生判据、动作执行和终态 RGB-D 审核，冻结 `experiment_v11`。按 `AGENTS.md` 补入滚动案例参考后，在 `experiment_v12` 和 `experiment_v13` 各完成一次开发验证；`experiment_v13` 冻结学习版策略。随后完成根种子 42 的 30 布局测试，原生评估通过 **10/30**。
 
@@ -33,11 +35,11 @@
 | 抓取次数 | 每回合最多闭爪一次 |
 | 正式测试 | 30 个新布局，种子 42，固定冻结版 `experiment_v13` |
 
-测试每轮先以已核验成功案例选择动作结构和参数，再用失败案例检查风险；倾转角在已声明的 78°–84° 范围内调整，其余杯口位置由当轮 RGB-D 重算。30/30 回合均在原生总时限内结束。每轮案例引用和决策记录随回合保存。首次测试批次中断后的案例目录已按要求删除，未进入本批案例库；新批次初始案例来自开发实验，之后只滚动引用本批已完成回合。
+测试每轮先以已核验成功案例选择动作结构和参数，再用失败案例检查风险；倾转角在已声明的 78°–84° 范围内调整，其余杯口位置由当轮 RGB-D 重算。30/30 回合均在原生总时限内结束。每轮案例引用和决策记录随回合保存；这些记录都在作者本地 `results/level2_pour_liquid/`，未随仓库发布。首次测试批次中断后的案例目录已按要求删除，未进入本批案例库；新批次初始案例来自开发实验，之后只滚动引用本批已完成回合。
 
 原生场景的已加载 USD 没有液体粒子，因此测试核验范围是原生倾倒动作及其判据。实际液体转移量未测。原生流程在源杯仍被夹持时评估回正，论文文字另外描述了释放。
 
-## 正式测试结果
+## 正式测试结果（作者本地历史记录）
 
 | 项目 | 结果 |
 |---|---:|
@@ -76,22 +78,24 @@
 
 最终适配使用侧向抓取和沿工具轴倾转。Panda 控制适配使用受限的关节速度前馈，并在本次仿真中调整了机械臂驱动增益和夹持预紧量。标定记录绑定这些设置。原生任务源码、场景资产和评分函数沿用本地 LabUtopia 版本。11 个开发回合的原生轨迹及图像哈希均已核验。第 2 轮触及总时限，动作被停止，计为失败。
 
-## 证据
+## 复跑入口（复现者自己的实验）
 
-- [本地论文](../LabUtopia.pdf)
-- [任务实现](pour_liquid/)
-- [全部开发与标定日志](results/level2_pour_liquid/)
-- [首次原生通过](results/level2_pour_liquid/experiment_v10/episodes/development/dev_00/attempt_000/episode.json)
-- [首次完整成功](results/level2_pour_liquid/experiment_v11/episodes/development/dev_00/attempt_000/episode.json)
-- [倾转画面](results/level2_pour_liquid/experiment_v11/episodes/development/dev_00/attempt_000/observation_003_camera_1.png)
-- [回正画面](results/level2_pour_liquid/experiment_v11/episodes/development/dev_00/attempt_000/observation_004_camera_1.png)
-- [原生评估逐步记录](results/level2_pour_liquid/experiment_v11/episodes/development/dev_00/attempt_000/native_evaluation.json)
-- [最终空载标定](results/level2_pour_liquid/calibration_12/qualification/probes.json)
-- [冻结记录](results/level2_pour_liquid/experiment_v11/freeze.json)
-- [实验汇总](results/level2_pour_liquid/experiment_v11/summary.json)
-- [学习版冻结策略](results/level2_pour_liquid/experiment_v13/freeze.json)
-- [正式批次启动入口](pour_liquid/launch_v13_batch.py)
-- [正式测试清单、随机种子和案例引用](results/level2_pour_liquid/experiment_v13/test_manifest.json)
-- [原生评估汇总](results/level2_pour_liquid/experiment_v13/native_summary.json)
-- [每回合决策与案例引用](results/level2_pour_liquid/experiment_v13/episodes/test/)
-- [测试条件及种子表](results/level2_pour_liquid/experiment_v13/experiment.json)
+本任务只依赖仓库内已提交的代码与运行时预登记：
+
+- [任务实现](pour_liquid/)：`pour_liquid/experiment.py`（预登记：根种子 42、`test_00`–`test_29`、SHA-256 派生规则）、`pour_liquid/test_batch.py`（正式批次入口）、`pour_liquid/policy.py`。
+- [正式批次入口](pour_liquid/test_batch.py)：`--experiment` 必填，案例默认取本实验自己的开发回合；`--development-reference` 仅在显式复用外部开发档案时使用。
+- [兼容启动器](pour_liquid/launch_v13_batch.py)：只做参数转发，同样要求 `--experiment`。
+- 作者的开发日志、首次成功回合、倾转/回正画面、`experiment_v13/test_manifest.json`、`native_summary.json` 和每回合决策都在作者本地 `results/level2_pour_liquid/`，**未随仓库发布，无法从仓库核验**；上文的 10/30 仅作历史记录。
+
+复跑步骤（开发回合数不限，失败保留；冻结发生在首次完整成功时）：
+
+```bash
+python -m pour_liquid.run calibrate --output results/<your_exp>/calibration
+python -m pour_liquid.run development \
+  --experiment results/<your_exp>/experiment \
+  --calibration results/<your_exp>/calibration \
+  --output results/<your_exp>/dev_00
+python -m pour_liquid.test_batch --experiment results/<your_exp>/experiment
+```
+
+`test_batch` 要求该实验目录已有 `freeze.json` 和首次完整成功，否则拒绝开跑；它把 `test_manifest.json`、`native_summary.json`、每回合 `episode.json` 和案例引用写进你自己的实验目录。正式批次使用 `ISAAC_SIM_PYTHON` 指定解释器（默认 `/root/isaacsim/python.sh`）。

@@ -1,5 +1,7 @@
 # LabUtopia Level-1 Shake 任务台账
 
+> **记录范围**：本文数字来自作者本地的一次历史运行，证据目录在作者本地 `results/level1_shake/`，未随仓库发布（仓库 `.gitignore` 排除了 `/results/`）。复现者应按自己的实验目录跑出自己的开发回合与正式批次，结果以自己目录中的 `freeze.json`、`episode.json`、`summary.json` 为准；本文数字不作为复现判据。
+
 ## 结论
 
 论文设置核对后，完成了一个预声明的 30 布局正式批次：根随机种子 42，原生任务判据 **30/30 通过**、30/30 在整回合总时限内结束；按集成回合成功条件（原生判据、无动作错误、视觉审核均通过）为 **29/30（96.7%）**，无基础设施失败。`test_25` 的单个 TCP 动作未在自身收敛窗口内稳定，因此完整回合被记为失败。30 轮是从论文报告的成功率步长推断，不是论文明确给出的轮数；种子 42 是用户指定的本次复现种子，不是论文公布值。
@@ -38,11 +40,11 @@
 
 首轮接入检查在 Kit 初始化前导入了依赖 Isaac 扩展的模块，已调整导入时机。第二轮接入检查进入原生场景初始化，三分钟后仍未产出图像，已结束该诊断进程。两次均未进入任务计分，保留启动日志。原生 Lab_003 材质渲染还曾阻塞在刷新帧，仿真入口此后使用现场渲染器的跳过材质加载选项。场景几何、物理资产和原生评分代码来自 LabUtopia。Base 原有单元测试通过 54 项。
 
-## 范围变更前的独立批次
+## 范围变更前的独立批次（作者本地历史记录）
 
 在收到仅开发的指示前，冻结版批次已运行结束。历史记录保留为 4/5 成功，后续测试未执行。唯一失败是 `test_01` 的抬升动作在 2 秒窗口内未收敛。端到端 258.68 秒，累计仿真 135.93 秒，Wilson 95% 区间为 37.55% 至 96.38%。视觉审核来源为 `self_reviewed`。
 
-## 根种子 42 正式批次
+## 根种子 42 正式批次（作者本地历史记录）
 
 | 指标 | 实测 |
 |---|---:|
@@ -57,29 +59,39 @@
 | 启动仿真进程后的端到端墙钟 | 1,573.22 秒（26 分 13.22 秒） |
 | 视觉审核 | `self_reviewed` |
 
-`test_25` 是唯一集成回合失败：整回合耗时 25.58 仿真秒，小于 33.33 秒的原始总时限（`deadline_met=true`）。失败并非整回合超时，而是最后一个 `move_tcp_pose` 动作自己的 2 秒收敛窗口用尽：末端位置误差 5.74 毫米，关节速度占限比例 0.05384，略高于稳定判据 0.05。原生 Shake 评估器仍为 `native_shake_verified`，视觉审核也确认 `beaker_held`；但动作反馈标为 `unsettled`，通用集成评分把该回合记为失败。此布局未重跑。每轮单独运行仿真进程，日志、布局种子、 episode 记录和视觉证据均已保存。
+`test_25` 是唯一集成回合失败：整回合耗时 25.58 仿真秒，小于 33.33 秒的原始总时限（`deadline_met=true`）。失败并非整回合超时，而是最后一个 `move_tcp_pose` 动作自己的 2 秒收敛窗口用尽：末端位置误差 5.74 毫米，关节速度占限比例 0.05384，略高于稳定判据 0.05。原生 Shake 评估器仍为 `native_shake_verified`，视觉审核也确认 `beaker_held`；但动作反馈标为 `unsettled`，通用集成评分把该回合记为失败。此布局未重跑。每轮单独运行仿真进程，日志、布局种子、episode 记录和视觉证据均保存在作者本地 `results/`，未随仓库发布。
 
-## 证据
+## 复跑入口（复现者自己的实验）
 
-- [任务实现](shake/)
-- [开发与检查日志](results/level1_shake/)
+本任务只依赖仓库内已提交的代码与预登记文件：
 
-- [首次成功回合](results/level1_shake/experiment_v4/episodes/development/dev_00/attempt_000/episode.json)
-- [首次成功终态](results/level1_shake/experiment_v4/episodes/development/dev_00/attempt_000/observation_003_camera_1.png)
-- [标定探针](results/level1_shake/calibration_09/qualification/probes.json)
-- [冻结记录](results/level1_shake/experiment_v4/freeze.json)
-- [根种子 42 批次清单](results/level1_shake/paper_batch_seed42/batch.json)
-- [30 布局冻结记录](results/level1_shake/experiment_v5/freeze.json)
-- [30 轮汇总](results/level1_shake/experiment_v5/summary.json)
-- [test_25 失败记录](results/level1_shake/paper_batch_seed42/runs/test_25/episode.json)
-- [预登记方案与最终成绩](results/level1_shake/paper_test_preregistration.json)
-- [范围变更前的历史批次](results/level1_shake/experiment_v4/summary.json)
+- [任务实现](shake/)：`shake/experiment.py`（生命周期、判据与预算）、`shake/platform.py`（原生 `ShakeTaskController` 判据调用）、`shake/vision.py`。
+- [预登记文件](shake/experiment.plan.json)：根种子 42、子种子 SHA-256 派生规则、冻结范围、预算与审核来源。
+- 作者的开发日志、首次成功回合、终态图像、标定探针、`experiment_v5/freeze.json`、30 轮汇总和 `test_25` 失败记录都在作者本地 `results/level1_shake/`，**未随仓库发布，无法从仓库核验**；上文的 30/30 与 29/30 仅作历史记录。
+
+复跑步骤（每一步写进自己的目录，开发回合数不限，失败回合保留）：
+
+```bash
+python -m shake.run calibrate --output results/<your_exp>/calibration
+python -m shake.run development \
+  --experiment results/<your_exp>/experiment \
+  --qualification results/<your_exp>/calibration/qualification/qualification.json \
+  --tool results/<your_exp>/calibration/tool.json \
+  --output results/<your_exp>/dev_00
+python -m shake.run test \
+  --experiment results/<your_exp>/experiment \
+  --qualification results/<your_exp>/calibration/qualification/qualification.json \
+  --tool results/<your_exp>/calibration/tool.json \
+  --layout test_00 --output results/<your_exp>/test_00
+```
+
+`test` 要求该实验目录已有首次完整成功并生成 `freeze.json`，没有就先跑 `development`；每个布局单独一个 `--output` 目录，已存在的目录不能复用。标定与开发不计入正式测试分母。
 
 ## 论文实验设置核对
 
 根据本地论文 `LabUtopia.pdf`：LabBench 使用 Franka Emika Panda 进行操作任务；物体在约 15 cm × 15 cm 区域内随机布置，并受物体尺寸和工作空间约束。任务完成后，状态还须在目标容差内连续保持 2 秒；总体指标为成功率。Shake 原子任务要求完成三次左右摇动、回到初始位置并稳定；Shake Beaker 复合任务还要求先抓取并抬升超过 20 cm。当前实现连接的是 Level-1 Shake 原子任务，判定仍以平台原生评估器为准。
 
-论文未公布 Shake 测试使用的具体种子整数，也未明确写出每个模型的 Shake 测试轮数。论文复现性清单只称采用固定随机种子，没有给出值；官方仓库出现的 `seed: 42` 是训练/数据配置，不能当作论文 Shake 评估种子。表 2 中 Level-1 Shake 成功率以 3.3% 为步长（86.7%、93.3%），与 30 个样本的比例相符；30 轮是基于比例的推断，不是论文明确声明。用户现指定根种子 42 作为本次复现的固定种子，不冒称论文原始种子；30 个新布局的子种子按台账中声明的 SHA-256 派生规则确定。详见[预登记方案](results/level1_shake/paper_test_preregistration.json)。
+论文未公布 Shake 测试使用的具体种子整数，也未明确写出每个模型的 Shake 测试轮数。论文复现性清单只称采用固定随机种子，没有给出值；官方仓库出现的 `seed: 42` 是训练/数据配置，不能当作论文 Shake 评估种子。表 2 中 Level-1 Shake 成功率以 3.3% 为步长（86.7%、93.3%），与 30 个样本的比例相符；30 轮是基于比例的推断，不是论文明确声明。用户现指定根种子 42 作为本次复现的固定种子，不冒称论文原始种子；30 个新布局的子种子按[预登记文件](shake/experiment.plan.json)中声明的 SHA-256 派生规则确定，该文件已随仓库提交。
 
 `formal_test_00` 至 `formal_test_04` 是此前已结束的历史五布局试跑（4/5 成功），不并入根种子 42 的 30 回合批次。新批次使用 `experiment_v5` 的独立冻结版本。
 
