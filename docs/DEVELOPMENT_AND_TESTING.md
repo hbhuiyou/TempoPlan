@@ -59,7 +59,7 @@
 | 评价前启动失败 | `status=infrastructure_error` | 否 | 否 | 是，受 `max_unscored_retries` 限制 |
 | 评价后中断（操作者确认） | `failure_category=interrupted` | 否 | 否 | 是，受 `max_unscored_retries` 限制 |
 
-未计分尝试在汇总中单列为 `interrupted_tests`、`infrastructure_failures_before_start`、`infrastructure_failures_after_start`，不计入 `scored_tests`、`success_rate`、`test_wall_s` 和 `test_sim_s`。`incomplete_tests = planned_tests - scored_tests`。`max_unscored_retries` 在批次开始前声明（默认 1）；旧的 `max_infrastructure_retries` 字段保留但不再使用。
+未计分尝试在汇总中单列为 `interrupted_tests`、`infrastructure_failures_before_start`、`infrastructure_failures_after_start`，不计入 `scored_tests`、`success_rate`、`test_wall_s` 和 `test_sim_s`。`incomplete_tests = planned_tests - scored_tests`。`max_unscored_retries` 在批次开始前声明（默认 10）；旧的 `max_infrastructure_retries` 字段保留但不再使用。
 
 ## 生成任务台账
 
