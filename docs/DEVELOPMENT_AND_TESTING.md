@@ -46,6 +46,21 @@
 
 汇总中的 `started_tests` 按布局计数，失败类别按尝试计数。`test_sim_s` 汇总已有记录的物理时间，并由 `test_sim_measured_attempts` 标明覆盖的尝试数。`calibration_wall_s` 为标定探针执行和判定用时，多臂取各臂之和。缺少用时记录的旧批次对应字段显示为空。
 
+## 门槛与重跑
+
+`run("test")` 在启动仿真前调用 `test_ready()`：除 `freeze.json` 和源码哈希外，还要求 `first_success` 指向的 `episode.json` 存在，且该回合 `score.success_within_original_deadline` 为真。缺任何一项都拒绝开跑。
+
+每个布局只产生一个计分尝试；未计分尝试保留记录，但需要重跑：
+
+| 尝试结果 | 判定依据 | 计入成功率分母 | 计入有效执行耗时 | 可否重跑 |
+|---|---|---|---|---|
+| 成功 / 失败（正常评分） | `status=completed`，有 `score` | 是 | 是 | 否（布局已计分） |
+| 动作/策略异常（非中断） | `status=execution_error`，`failure_category != interrupted` | 是（计为失败） | 是 | 否 |
+| 评价前启动失败 | `status=infrastructure_error` | 否 | 否 | 是，受 `max_unscored_retries` 限制 |
+| 评价后中断（操作者确认） | `failure_category=interrupted` | 否 | 否 | 是，受 `max_unscored_retries` 限制 |
+
+未计分尝试在汇总中单列为 `interrupted_tests`、`infrastructure_failures_before_start`、`infrastructure_failures_after_start`，不计入 `scored_tests`、`success_rate`、`test_wall_s` 和 `test_sim_s`。`incomplete_tests = planned_tests - scored_tests`。`max_unscored_retries` 在批次开始前声明（默认 1）；旧的 `max_infrastructure_retries` 字段保留但不再使用。
+
 ## 生成任务台账
 
 每个任务一个实验目录，实验结束后可用 `robot_base.report.write_task_report` 生成单任务 Markdown 台账：
