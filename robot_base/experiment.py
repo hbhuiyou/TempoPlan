@@ -176,6 +176,10 @@ class Experiment:
     def _episodes(self):
         return [_read(path) for path in sorted((self.directory / "episodes").glob("*/*/attempt_*/episode.json"))]
 
+    def episodes(self):
+        """Return the recorded episodes in run order."""
+        return self._episodes()
+
     @staticmethod
     def _first_success(episodes):
         return min((row for row in episodes if row["phase"] == "development" and
@@ -355,6 +359,7 @@ class Experiment:
                 if not math.isfinite(initial_sim_s) or initial_sim_s < 0:
                     raise InfrastructureError("Platform returned an invalid starting clock")
                 episode["evaluation_started"] = True
+                episode["evaluation_started_epoch"] = time.time()
                 write_json(episode_path, episode)
 
                 def record(event):
