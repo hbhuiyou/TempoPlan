@@ -33,7 +33,8 @@ class ExperimentSpec:
     required_verdict: str
     condition: dict
     max_grasp_attempts: int = 2
-    max_infrastructure_retries: int = 0
+    max_infrastructure_retries: int = 0  # Legacy alias; superseded by max_unscored_retries.
+    max_unscored_retries: int = 1
     require_gripper: bool = False
     test_review_source: str = "independent"
 
@@ -49,8 +50,9 @@ class ExperimentSpec:
         if not math.isclose(self.development_budget_s, self.original_deadline_s, rel_tol=0, abs_tol=1e-9):
             raise ValueError("Development budget must equal the platform original deadline; start a new experiment for legacy expanded-budget records")
         if (type(self.max_grasp_attempts) is not int or self.max_grasp_attempts < 1 or
-                type(self.max_infrastructure_retries) is not int or self.max_infrastructure_retries < 0):
-            raise ValueError("Declare valid grasp and infrastructure retry counts")
+                type(self.max_infrastructure_retries) is not int or self.max_infrastructure_retries < 0 or
+                type(self.max_unscored_retries) is not int or self.max_unscored_retries < 0):
+            raise ValueError("Declare valid grasp and unscored retry counts")
         if not self.required_verdict.strip() or not self.condition:
             raise ValueError("Declare the required visual verdict and experiment conditions")
         if self.test_review_source not in {"independent", "self_reviewed"}:
@@ -95,6 +97,11 @@ def _failed_episode_category(row):
     if not score.get("visual_passed"):
         return "visual_review"
     return "unclassified"
+
+
+def _is_unscored(row):
+    """An attempt that neither scores nor consumes the layout's formal slot."""
+    return row.get("status") == "infrastructure_error" or row.get("failure_category") == "interrupted"
 
 
 class Experiment:
@@ -298,6 +305,7 @@ class Experiment:
                 layouts, budget = spec.development_layouts, spec.original_deadline_s
             elif phase == "test":
                 frozen = self._verify_freeze(definition)
+                self.test_ready()
                 if frozen["policy"] != policy_identity:
                     raise ValueError("Policy callable differs from the frozen development policy")
                 layouts, budget = spec.test_layouts, spec.original_deadline_s
@@ -309,9 +317,13 @@ class Experiment:
             same = [row for row in previous if row["phase"] == phase and row["layout_id"] == layout_id]
             if any(row["status"] == "running" for row in same):
                 raise ValueError("Reconcile the interrupted episode before starting another")
-            if phase == "test" and (any(row["status"] != "infrastructure_error" for row in same)
-                                    or len(same) > spec.max_infrastructure_retries):
-                raise ValueError("Formal layout has already been attempted under its retry rule")
+            if phase == "test":
+                scored = [row for row in same if not _is_unscored(row)]
+                unscored = [row for row in same if _is_unscored(row)]
+                if scored:
+                    raise ValueError("Formal layout already has a scored attempt; no silent repeat")
+                if len(unscored) > spec.max_unscored_retries:
+                    raise ValueError("Formal layout exhausted its declared unscored retries")
             qualification = definition["qualification"]
             dual = isinstance(qualification, dict)
             if dual:
@@ -440,13 +452,13 @@ class Experiment:
         pause_s = sum(max(0, min(end, row["end"] or end) - max(start, row["start"])) for row in paused)
         tests = [row for row in episodes if row["phase"] == "test"]
         counted = [row for row in tests if row["evaluation_started"] and
-                   row["status"] in {"completed", "execution_error"}]
+                   row["status"] in {"completed", "execution_error"} and not _is_unscored(row)]
         successes = sum(bool(row.get("score", {}).get("success_within_original_deadline")) for row in counted)
         first_test_success = min(
             (row for row in counted if row.get("score", {}).get("success_within_original_deadline")),
             key=lambda row: row["finished_epoch"], default=None)
         planned = len(definition["spec"]["test_layouts"])
-        test_sim_times = [elapsed for row in tests
+        test_sim_times = [elapsed for row in counted
                           if (elapsed := row.get("elapsed_sim_s", row.get("score", {}).get("elapsed_sim_s"))) is not None]
         test_failures = Counter(category for row in tests if (category := _failed_episode_category(row)) is not None)
         development_failures = Counter(category for row in episodes if row["phase"] == "development"
@@ -460,7 +472,7 @@ class Experiment:
                                       {"completed", "execution_error"}),
             "development_wall_s": max(0, end - start - pause_s),
             "first_success_wall_s": max(0, end - start - pause_s) if first else None,
-            "paused_wall_s": pause_s, "test_wall_s": sum(row.get("wall_s", 0.) for row in tests),
+            "paused_wall_s": pause_s, "test_wall_s": sum(row.get("wall_s", 0.) for row in counted),
             "calibration_wall_s": definition.get("calibration_wall_s"),
             "test_sim_s": sum(test_sim_times) if test_sim_times else None,
             "test_sim_measured_attempts": len(test_sim_times),
@@ -469,7 +481,12 @@ class Experiment:
             "started_tests": len({row["layout_id"] for row in tests if row["evaluation_started"]}),
             "planned_tests": planned, "scored_tests": len(counted), "successes": successes,
             "incomplete_tests": planned - len(counted),
+            "interrupted_tests": sum(row.get("failure_category") == "interrupted" for row in tests),
             "infrastructure_failures": sum(row["status"] == "infrastructure_error" for row in tests),
+            "infrastructure_failures_before_start": sum(
+                row.get("failure_category") == "infrastructure_before_start" for row in tests),
+            "infrastructure_failures_after_start": sum(
+                row.get("failure_category") == "infrastructure_after_start" for row in tests),
             "success_rate": successes / len(counted) if counted else None,
             "confidence_interval_95": wilson_interval(successes, len(counted)),
             "visual_review_source": definition["spec"]["test_review_source"],

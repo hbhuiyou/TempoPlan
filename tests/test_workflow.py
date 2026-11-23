@@ -342,7 +342,7 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual([row["layout_id"] for row in detail["development_results"]], ["practice"])
         frozen = json.loads((self.experiment.directory / "freeze.json").read_text(encoding="utf-8"))
         self.assertGreater(frozen["frozen_epoch"], 0.)
-        with self.assertRaisesRegex(ValueError, "already been attempted"):
+        with self.assertRaisesRegex(ValueError, "already has a scored attempt"):
             self.run_episode("test", "formal_a")
 
     def test_test_ready_requires_a_success_record(self):
@@ -357,6 +357,40 @@ class ExperimentTests(unittest.TestCase):
         self.run_episode("development", "practice")
         with self.assertRaisesRegex(ValueError, "frozen"):
             self.run_episode("development", "practice")
+
+    def seed_unscored(self, layout, index, category="interrupted"):
+        run = f"episodes/test/{layout}/attempt_{index:03d}"
+        path = self.experiment.directory / run / "episode.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({
+            "run": run, "phase": "test", "layout_id": layout, "status": "execution_error",
+            "evaluation_started": True, "started_epoch": 1., "evaluation_started_epoch": 1.,
+            "finished_epoch": 2., "failure_category": category, "reason": "operator confirmed",
+            "score": {"success_within_original_deadline": False},
+        }), encoding="utf-8")
+
+    def test_test_requires_the_success_episode(self):
+        self.run_episode("development", "practice")
+        (self.experiment.directory / "episodes/development/practice/attempt_000/episode.json").unlink()
+        with self.assertRaisesRegex(ValueError, "No verifiable development success"):
+            self.run_episode("test", "formal_a")
+
+    def test_interrupted_attempt_can_be_rerun_without_counting(self):
+        self.run_episode("development", "practice")
+        self.seed_unscored("formal_a", 0)
+        result = self.run_episode("test", "formal_a")
+        self.assertTrue(result["score"]["success_within_original_deadline"])
+        summary = self.experiment.summary()
+        self.assertEqual((summary["scored_tests"], summary["interrupted_tests"]), (1, 1))
+        self.assertEqual(summary["incomplete_tests"], 1)
+        self.assertEqual(summary["success_rate"], 1.)
+
+    def test_unscored_retry_limit_is_enforced(self):
+        self.run_episode("development", "practice")
+        self.seed_unscored("formal_a", 0)
+        self.seed_unscored("formal_a", 1)
+        with self.assertRaisesRegex(ValueError, "unscored retries"):
+            self.run_episode("test", "formal_a")
 
     def test_freeze_without_recorded_success_is_rejected(self):
         (self.experiment.directory / "freeze.json").write_text(

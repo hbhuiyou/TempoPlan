@@ -42,7 +42,7 @@ class TaskReportTests(unittest.TestCase):
         text = render()
         self.assertIn("| 开发回合 / 开发用时 | 1 回合 / 2分03秒 |", text)
         self.assertIn("| 测试结果 | 1/2 成功 / 已评估；计划2轮 |", text)
-        self.assertIn("| 启动失败 / 评价后中断 | 0 次 / 0 次；已合并统计，不另立记录 |", text)
+        self.assertIn("| 启动失败 / 评价后中断 | 0 次 / 0 次；均不计分，需按声明上限重跑 |", text)
         self.assertIn("`freeze.json`", text)
 
     def test_failure_table_uses_the_stable_category_code(self):

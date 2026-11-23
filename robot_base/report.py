@@ -89,10 +89,16 @@ def render_task_report(*, task_id, label, summary, episodes, definition=None,
     complete = (f"完整{planned}轮。" if planned and scored == planned
                 else f"已完成 {scored}/{planned} 轮。" if planned else f"已完成 {scored} 轮。")
     rate_text = (f"**{successes}/{scored} = {rate:.2%}（失败 {failures} 轮）**" if scored else "**未测**")
+    retry_row = f"| 启动失败 / 评价后中断 | {sum(row.get('failure_category') == 'infrastructure_before_start' for row in tests)} 次 / {len(interrupted)} 次"
+    after_start = sum(row.get("failure_category") == "infrastructure_after_start" for row in tests)
+    if after_start:
+        retry_row += f"（另评价后基础设施失败 {after_start} 次）"
+    retry_row += "；均不计分，需按声明上限重跑 |"
     lines = [f"# {title or label + '（`' + task_id + '`）— 任务台账'}", "", "## 结论", "",
              f"{complete}成功率按原始评估汇总为 {rate_text}。"
              f"开发记录为 **{summary.get('development_rounds', 0)} 回合、{_duration(summary.get('development_wall_s'))}**；"
-             "开发失败原因、测试失败原因、启动失败和中断均合并在本任务这一份记录中。", "", "## 指标", "",
+             "开发失败原因、测试失败原因、启动失败和中断均合并在本任务这一份记录中；"
+             "启动失败和评价后中断不计分，需按声明上限重跑。", "", "## 指标", "",
              "| 项目 | 记录 |", "|---|---|",
              f"| 开发回合 / 开发用时 | {summary.get('development_rounds', 0)} 回合 / {_duration(summary.get('development_wall_s'))} |",
              f"| 开发开始 | {_moment_pair(start_epoch, tz) if start_epoch else '未测'} |",
@@ -101,7 +107,7 @@ def render_task_report(*, task_id, label, summary, episodes, definition=None,
              f"| 测试批次首轮开始 | {_moment(first_test_start, tz) if first_test_start else '未测'} |",
              f"| 测试结果 | {successes}/{scored} 成功 / 已评估；计划{planned}轮 |",
              f"| Agent有效执行耗时 | {_duration(effective) if timed else '未测'}（逐轮 `evaluation_started_epoch` 至 `finished_epoch` 累加；不含环境启动等待） |",
-             f"| 启动失败 / 评价后中断 | {summary.get('infrastructure_failures', 0)} 次 / {len(interrupted)} 次；已合并统计，不另立记录 |",
+             retry_row,
              f"| 证据 | {'；'.join('`' + str(path) + '`' for path in evidence)} |", "",
              "## 测试失败原因与数量", ""]
     lines.extend(_failure_table(_failure_rows(
@@ -116,7 +122,7 @@ def render_task_report(*, task_id, label, summary, episodes, definition=None,
     lines.extend(["", "## 用时口径", "",
                   "“Agent有效执行耗时”按已完成评估回合逐轮累加 `finished_epoch − evaluation_started_epoch`，"
                   "包含该回合实际执行与失败耗时，不含仿真环境启动等待或未完成/中断回合的等待时间。"
-                  "启动失败和评价后中断仅保留次数，不计入用时或成功率分母。"
+                  "启动失败和评价后中断仅保留次数，不计入用时或成功率分母，需按声明的未计分重试上限重跑。"
                   f"未满{planned}轮的任务仅报告已完成评估回合的合计，不外推总耗时。", ""])
     return "\n".join(lines)
 
