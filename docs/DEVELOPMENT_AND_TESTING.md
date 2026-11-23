@@ -45,3 +45,15 @@
 使用 [Experiment](../robot_base/experiment.py) 执行上述流程时，原任务时限内首次完整成功会生成 `freeze.json` 和源码快照。正式布局每次启动前核对条件、策略入口、源码和标定证据。默认正式审核使用独立来源，已计分布局不能重复跑。预先声明允许的基础设施重试会创建另一个尝试目录；确认中断进程已停止后，用 `record_interruption()` 保留此前回合的状态。报告由 `summary()` 从回合记录计算。
 
 汇总中的 `started_tests` 按布局计数，失败类别按尝试计数。`test_sim_s` 汇总已有记录的物理时间，并由 `test_sim_measured_attempts` 标明覆盖的尝试数。`calibration_wall_s` 为标定探针执行和判定用时，多臂取各臂之和。缺少用时记录的旧批次对应字段显示为空。
+
+## 生成任务台账
+
+每个任务一个实验目录，实验结束后可用 `robot_base.report.write_task_report` 生成单任务 Markdown 台账：
+
+```python
+from robot_base.report import write_task_report
+
+write_task_report(experiment, task_id="pick_up_the_tube", label="抓取试管")
+```
+
+台账固定包含结论、指标、测试失败原因与数量、开发阶段失败原因与数量、用时口径，数据来自 `summary()` 和逐回合 `episode.json`。`sections=[("控制器错误的逐轮细节", "说明")]` 可追加任务特有的逐轮分析；`reason_labels` 可把原生失败原因映射为中文标签；`tz` 可传 `zoneinfo.ZoneInfo("Asia/Shanghai")` 让时间显示为本地时区。`Agent有效执行耗时` 按 `evaluation_started_epoch` 至 `finished_epoch` 逐轮累加，不含环境启动等待；启动失败和评价后中断只保留次数，不计入用时或成功率分母。
