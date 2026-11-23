@@ -403,6 +403,12 @@ class ExperimentTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "already been attempted"):
             self.run_episode("test", "formal_a")
 
+    def test_freeze_without_recorded_success_is_rejected(self):
+        (self.experiment.directory / "freeze.json").write_text(
+            json.dumps({"definition_sha256": "0", "sources": {}}), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "development success"):
+            self.run_episode("test", "formal_a")
+
     def test_declared_infrastructure_retry_and_frozen_tamper(self):
         self.run_episode("development", "practice")
         self.platform.infrastructure_failures.add("formal_a")

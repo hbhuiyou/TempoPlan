@@ -20,6 +20,7 @@ from .evaluation import score_episode, wilson_interval
 from .io import json_default, sha256, write_json
 from .preflight import check_task_deadline
 from .qualification import verify_qualification
+from .records import has_first_success
 from .session import RobotSession
 
 
@@ -253,6 +254,8 @@ class Experiment:
         if not path.is_file():
             raise ValueError("Complete and freeze development before formal evaluation")
         frozen = _read(path)
+        if not has_first_success(frozen):
+            raise ValueError("This freeze records no development success")
         if (frozen["definition_sha256"] != sha256(self.directory / "experiment.json") or
                 frozen["sources"] != self._sources(definition)):
             raise ValueError("Frozen experiment conditions or files changed")
