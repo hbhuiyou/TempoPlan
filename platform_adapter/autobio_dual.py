@@ -135,6 +135,10 @@ class AutoBioDualAdapter:
     def sim_time_s(self):
         return float(self.data.time)
 
+    def task_deadline_s(self, layout_id):
+        """Read the platform's original task duration for this layout."""
+        return float(self.deadline)
+
     def advance(self, active=None, twist=None):
         if self.sim_time_s() + self.dt > self.deadline + 1e-9:
             raise MotionLimitError("Next control period exceeds the original simulation deadline")

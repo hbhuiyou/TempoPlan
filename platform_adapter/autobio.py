@@ -52,6 +52,10 @@ class AutoBioAdapter:
     def sim_time_s(self):
         return float(self.data.time)
 
+    def task_deadline_s(self, layout_id):
+        """Read the platform's original task duration for this layout."""
+        return float(self.deadline)
+
     def read_state(self):
         p = self.arm.get_site_pose(self.data)
         opening = 1 - float(self.data.qpos[self.arm.gripper_jnt_adr]) / .75480517
