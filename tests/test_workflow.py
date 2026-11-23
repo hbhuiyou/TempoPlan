@@ -15,83 +15,10 @@ from robot_base.geometry import rotation
 from robot_base.perception import point_from_pixel
 from robot_base.qualification import calibrate, verify_qualification
 from robot_base.session import Action, RobotSession
+from robot_base.testing import DeadlineSimulatedPlatform, SimulatedPlatform, check_adapter_contract
 
 
 TOOL = {"position_m": [0., 0., .1], "quaternion_wxyz": [1., 0., 0., 0.]}
-
-
-class SimulatedPlatform:
-    camera_views = ("inspection",)
-    supports_joint_posture = True
-
-    def __init__(self, dt=1 / 60):
-        self.dt = dt
-        self.infrastructure_failures = set()
-        self.layout_ids = []
-        self.directory = None
-        self.reset_state()
-
-    def reset_state(self):
-        self.position = np.zeros(3)
-        self.quaternion = [1., 0., 0., 0.]
-        self.opening = 1.
-        self.ticks = 0
-        self.commands = []
-        self.frames = 0
-        self.stop_called = False
-        self.limit_x = None
-
-    def reset(self, layout_id, directory):
-        self.layout_ids.append(layout_id)
-        if layout_id in self.infrastructure_failures:
-            self.infrastructure_failures.remove(layout_id)
-            raise InfrastructureError("simulator failed to initialize")
-        self.reset_state()
-        self.directory = directory
-
-    def sim_time_s(self):
-        return self.dt * self.ticks
-
-    def read_state(self):
-        return ArmState(self.position.copy(), self.quaternion, 0., [self.opening])
-
-    def step(self, command):
-        if self.limit_x is not None and command.ee_position_world_m[0] > self.limit_x:
-            raise MotionLimitError("workspace limit")
-        self.commands.append(command)
-        self.position = np.asarray(command.ee_position_world_m)
-        self.quaternion = command.ee_quaternion_wxyz
-        self.ticks += 1
-
-    def stop_motion(self):
-        self.stop_called = True
-
-    def set_gripper(self, *, closed):
-        self.opening = 0. if closed else 1.
-        self.ticks += 1
-
-    def capture(self, views):
-        pixel = np.zeros((5, 5, 3), dtype=np.uint8)
-        if self.directory is not None:
-            path = self.directory / f"frame_{self.frames:03d}.ppm"
-            path.write_bytes(b"P6\n5 5\n255\n" + pixel.tobytes())
-            pixel = path
-            self.frames += 1
-        return {name: {"rgb": pixel, "depth_m": np.ones((5, 5)),
-                       "K": [[2, 0, 2], [0, 2, 2], [0, 0, 1]],
-                       "position_world_m": [0., 0., 0.],
-                       "quat_world_from_optical_wxyz": [1., 0., 0., 0.]}
-                for name in views}
-
-    def read_contacts(self):
-        return [{"sensor": "tool", "force_world_n": [0., 0., 1.]}]
-
-    def apply_force(self, command):
-        self.force_command = command
-        self.ticks += 1
-
-    def evaluate(self):
-        return {"passed": True, "reason": "synthetic evaluator"}
 
 
 class SessionTests(unittest.TestCase):
@@ -280,6 +207,15 @@ class DualArmTests(unittest.TestCase):
         self.assertTrue(self.session.action_failed)
 
 
+class TestingContractTests(unittest.TestCase):
+    def test_deadline_simulated_platform_satisfies_the_adapter_contract(self):
+        platform = DeadlineSimulatedPlatform(deadline_s=.75)
+        with tempfile.TemporaryDirectory() as directory:
+            check_adapter_contract(self, platform, layout_id="practice",
+                                   directory=Path(directory), views=("inspection",))
+            self.assertEqual(platform.task_deadline_s("practice"), .75)
+
+
 class ExperimentTests(unittest.TestCase):
     def setUp(self):
         self.scratch = tempfile.TemporaryDirectory()
@@ -400,8 +336,27 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual(summary["test_sim_measured_attempts"], 1)
         self.assertEqual(summary["test_sim_s"], formal["elapsed_sim_s"])
         self.assertGreaterEqual(summary["calibration_wall_s"], 0.)
+        self.assertEqual(summary["first_test_success"], formal["run"])
+        detail = self.experiment.summary(detail=True)
+        self.assertEqual([row["layout_id"] for row in detail["test_results"]], ["formal_a"])
+        self.assertEqual([row["layout_id"] for row in detail["development_results"]], ["practice"])
+        frozen = json.loads((self.experiment.directory / "freeze.json").read_text(encoding="utf-8"))
+        self.assertGreater(frozen["frozen_epoch"], 0.)
         with self.assertRaisesRegex(ValueError, "already been attempted"):
             self.run_episode("test", "formal_a")
+
+    def test_test_ready_requires_a_success_record(self):
+        self.assertIsNone(self.experiment.success_record())
+        with self.assertRaisesRegex(ValueError, "No verifiable development success"):
+            self.experiment.test_ready()
+        self.run_episode("development", "practice")
+        record = self.experiment.test_ready()
+        self.assertTrue(record["run"].endswith("attempt_000"))
+
+    def test_development_is_blocked_after_freeze(self):
+        self.run_episode("development", "practice")
+        with self.assertRaisesRegex(ValueError, "frozen"):
+            self.run_episode("development", "practice")
 
     def test_freeze_without_recorded_success_is_rejected(self):
         (self.experiment.directory / "freeze.json").write_text(

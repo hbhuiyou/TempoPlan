@@ -14,13 +14,13 @@ import shutil
 from tempfile import TemporaryDirectory
 import time
 
+from . import records
 from .adapter import EpisodeAdapter, InfrastructureError
 from .dual_session import DualRobotSession
 from .evaluation import score_episode, wilson_interval
 from .io import json_default, sha256, write_json
 from .preflight import check_task_deadline
 from .qualification import verify_qualification
-from .records import has_first_success
 from .session import RobotSession
 
 
@@ -246,7 +246,7 @@ class Experiment:
                 raise ValueError(f"Source changed while copying: {name}")
         write_json(self.directory / "freeze.json", {
             "first_success": first["run"], "definition_sha256": first["definition_sha256"],
-            "sources": sources, "policy": first["policy"],
+            "sources": sources, "policy": first["policy"], "frozen_epoch": time.time(),
         })
 
     def _verify_freeze(self, definition):
@@ -254,7 +254,7 @@ class Experiment:
         if not path.is_file():
             raise ValueError("Complete and freeze development before formal evaluation")
         frozen = _read(path)
-        if not has_first_success(frozen):
+        if not records.has_first_success(frozen):
             raise ValueError("This freeze records no development success")
         if (frozen["definition_sha256"] != sha256(self.directory / "experiment.json") or
                 frozen["sources"] != self._sources(definition)):
@@ -263,6 +263,14 @@ class Experiment:
             if sha256(self._inside(self.directory / "source_snapshot", name)) != digest:
                 raise ValueError(f"Frozen source snapshot changed: {name}")
         return frozen
+
+    def success_record(self):
+        """Return this experiment's verifiable first-success record, or None."""
+        return records.success_record(self.directory)
+
+    def test_ready(self):
+        """Return the success record required before a formal test batch."""
+        return records.require_success(self.directory)
 
     def run(self, phase, layout_id, *, arm, platform: EpisodeAdapter, identity,
             policy, review, force=None, contacts=None):
@@ -276,6 +284,8 @@ class Experiment:
             previous = self._episodes()
             first = self._first_success(previous)
             if phase == "development":
+                if (self.directory / "freeze.json").exists():
+                    raise ValueError("This experiment is frozen; create a new version to adjust the strategy")
                 if first is not None:
                     raise ValueError("Development already succeeded; use the frozen test phase")
                 pauses = _read(self.directory / "pauses.json")
@@ -413,26 +423,32 @@ class Experiment:
                 self._freeze(definition, episode)
             return episode
 
-    def summary(self):
+    def summary(self, detail=False):
         definition = _read(self.directory / "experiment.json")
         episodes = self._episodes()
         first = self._first_success(episodes)
+        freeze_path = self.directory / "freeze.json"
+        frozen = _read(freeze_path) if freeze_path.is_file() else {}
         paused = _read(self.directory / "pauses.json")
         start = definition["development_started_epoch"]
-        end = first["finished_epoch"] if first else time.time()
+        end = first["finished_epoch"] if first else frozen.get("frozen_epoch", time.time())
         pause_s = sum(max(0, min(end, row["end"] or end) - max(start, row["start"])) for row in paused)
         tests = [row for row in episodes if row["phase"] == "test"]
         counted = [row for row in tests if row["evaluation_started"] and
                    row["status"] in {"completed", "execution_error"}]
         successes = sum(bool(row.get("score", {}).get("success_within_original_deadline")) for row in counted)
+        first_test_success = min(
+            (row for row in counted if row.get("score", {}).get("success_within_original_deadline")),
+            key=lambda row: row["finished_epoch"], default=None)
         planned = len(definition["spec"]["test_layouts"])
         test_sim_times = [elapsed for row in tests
                           if (elapsed := row.get("elapsed_sim_s", row.get("score", {}).get("elapsed_sim_s"))) is not None]
         test_failures = Counter(category for row in tests if (category := _failed_episode_category(row)) is not None)
         development_failures = Counter(category for row in episodes if row["phase"] == "development"
                                        and (category := _failed_episode_category(row)) is not None)
-        return {
+        summary = {
             "first_success": first["run"] if first else None,
+            "first_test_success": first_test_success["run"] if first_test_success else None,
             "development_started_utc": _utc(start),
             "development_rounds": sum(row["evaluation_started"] for row in episodes
                                       if row["phase"] == "development" and row["status"] in
@@ -453,3 +469,12 @@ class Experiment:
             "confidence_interval_95": wilson_interval(successes, len(counted)),
             "visual_review_source": definition["spec"]["test_review_source"],
         }
+        if detail:
+            def rows(phase):
+                return [{"layout_id": row["layout_id"], "run": row.get("run"), "status": row["status"],
+                         "success": bool(row.get("score", {}).get("success_within_original_deadline")),
+                         "reason": row.get("reason") or row.get("score", {}).get("reason")}
+                        for row in episodes if row["phase"] == phase]
+            summary["development_results"] = rows("development")
+            summary["test_results"] = rows("test")
+        return summary
