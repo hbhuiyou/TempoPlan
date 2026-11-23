@@ -385,10 +385,14 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual(summary["incomplete_tests"], 1)
         self.assertEqual(summary["success_rate"], 1.)
 
+    def test_default_unscored_retry_limit_is_ten(self):
+        definition = json.loads((self.experiment.directory / "experiment.json").read_text(encoding="utf-8"))
+        self.assertEqual(definition["spec"]["max_unscored_retries"], 10)
+
     def test_unscored_retry_limit_is_enforced(self):
         self.run_episode("development", "practice")
-        self.seed_unscored("formal_a", 0)
-        self.seed_unscored("formal_a", 1)
+        for index in range(11):
+            self.seed_unscored("formal_a", index)
         with self.assertRaisesRegex(ValueError, "unscored retries"):
             self.run_episode("test", "formal_a")
 

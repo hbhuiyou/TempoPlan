@@ -34,7 +34,7 @@ class ExperimentSpec:
     condition: dict
     max_grasp_attempts: int = 2
     max_infrastructure_retries: int = 0  # Legacy alias; superseded by max_unscored_retries.
-    max_unscored_retries: int = 1
+    max_unscored_retries: int = 10
     require_gripper: bool = False
     test_review_source: str = "independent"
 
