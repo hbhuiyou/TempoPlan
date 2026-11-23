@@ -2,8 +2,12 @@
   "experiment_id": null,
   "platform": {
     "name": null,
+    "engine": null,
     "sdk_version": null,
-    "adapter_revision": null
+    "adapter_revision": null,
+    "control_dt_s": null,
+    "determinism": null,
+    "launch_model": null
   },
   "task": {
     "id": null,
@@ -60,6 +64,7 @@
   "episodes": [],
   "report": {
     "successes": null,
+    "first_test_success": null,
     "valid_tests": 0,
     "incomplete_tests": null,
     "confidence_interval_95": null,

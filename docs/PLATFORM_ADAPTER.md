@@ -61,11 +61,24 @@ if not result["settled"]:
 - 提供 `camera_views`、`sim_time_s()` 和 `capture(views)`。捕获返回以视角名为键的字典，每个视角可提供 `rgb`、`depth_m` 和标定参数。图像和机器人状态取自同一仿真步，读取时保持仿真时钟稳定。
 - 正式运行器调用 `reset(layout_id, episode_directory)` 加载布局。平台可以在该回合目录保存图像和深度证据，`capture()` 返回实际文件路径。不同观测使用不同路径，便于通过日志及最终审核追溯。
 - `evaluate()` 返回至少包含 `passed` 和 `reason` 的字典，保持物理时钟稳定。平台在发生可解释的启动或通信故障时抛出 `InfrastructureError`。超出运动能力时使用 `MotionLimitError`，用于在动作反馈中标明限制。
-- 新接入实现 `task_deadline_s(layout_id)`，直接读取原生任务配置并返回秒数，读取过程保持场景不变。`inspect_platform()` 要求此接口，接入检查会重置指定检查场景并读取能力、同步观测和评估器结果。提供此接口的平台在 `Experiment.run()` 重置前核对申报时限。已有适配器可继续使用 `Experiment`，时限由调用方从平台配置填入。
+- 新接入实现 `task_deadline_s(layout_id)`，直接读取原生任务配置并返回秒数，读取过程保持场景不变。`inspect_platform()` 要求此接口，接入检查会重置指定检查场景并读取能力、同步观测和评估器结果。提供此接口的平台在 `Experiment.run()` 重置前核对申报时限。**接入新平台时应实现此方法**；未实现的适配器仍可运行，但 `Experiment.run()` 会跳过平台与申报时限的互校（只使用调用方申报值），这属于已知缺口，应在实验记录中注明。
 - 力控和接触感知通过显式的 `ForceAdapter`、`ContactAdapter` 提供。力控命令以世界系单位方向、牛顿、最大行程和最大仿真持续时间表达，平台负责逐步落实限制。接触读数只包含允许公开的传感器数据。
 - 支持关节姿态约束的平台声明 `supports_joint_posture = True`，逐步检查笛卡尔命令携带的 `joint_bounds_rad`。每条约束为关节名和弧度上下限，目标受限时返回明确原因。
 
 公共 TCP 和保持动作会在下一物理步超出回合预算前停止。夹爪和力控若在平台内部执行多个物理步，平台应同时落实回合预算。公共层会将超时的调用记为失败。接口用法见 [运行示例](WORKFLOW.md)。
+
+## 引擎与执行模型
+
+Base 不导入任何仿真引擎。适配器是唯一接缝：上面列出的方法在 MuJoCo、Isaac Sim 等引擎上含义相同，单位都是秒、米和弧度。以下信息由平台分支声明，写进实验模板的 `platform` 块：
+
+| 维度 | 可选值 | 说明 |
+|---|---|---|
+| `engine` | `mujoco`、`isaacsim`、其他 | Base 不根据引擎切换行为，只用于报告和复现条件。 |
+| `control_dt_s` | 秒 | 必须等于一次 `step()` 推进的仿真时间；若一次控制周期包含多个物理子步，合计时长等于此值。 |
+| `determinism` | `bitwise`、`statistical`、`unknown` | 由平台声明。Base 不宣称位级确定性；GPU 物理通常只能声明统计可复现。 |
+| `launch_model` | `in_process`、`subprocess`、`rpc` | 适配器可以直接在进程内调用引擎，也可以连接子进程或 RPC 桥；Base 只调用适配器方法。 |
+
+跨引擎的共同约束：`sim_time_s()` 在同一回合内单调；`capture()` 和 `evaluate()` 不推进时钟；子进程或 RPC 适配器应把等待时间排除在仿真时间之外，并在回合记录中注明墙钟开销。引擎自带的启动参数、渲染选项和资产加载方式留在平台分支，不进入 Base。
 
 ## 双臂场景
 
