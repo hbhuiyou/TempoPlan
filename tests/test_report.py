@@ -8,6 +8,8 @@ SUMMARY = {
     "development_rounds": 1, "development_wall_s": 123., "first_success_wall_s": 123.,
     "first_success": "episodes/development/dev/attempt_000",
     "infrastructure_failures": 0,
+    "test_sim_s": 12.5, "test_sim_measured_attempts": 2, "test_wall_s": 30.,
+    "calibration_wall_s": 5., "confidence_interval_95": [0.1, 0.9],
 }
 DEFINITION = {"development_started_epoch": 1_700_000_000., "spec": {"test_layouts": ["t0", "t1"]}}
 EPISODES = [
@@ -42,6 +44,8 @@ class TaskReportTests(unittest.TestCase):
         text = render()
         self.assertIn("| 开发回合 / 开发用时 | 1 回合 / 2分03秒 |", text)
         self.assertIn("| 测试结果 | 1/2 成功 / 已评估；计划2轮 |", text)
+        self.assertIn("| 仿真物理时间 | 12.50 秒（2 轮实测） |", text)
+        self.assertIn("| Wilson 95% 区间 | 10.00%–90.00% |", text)
         self.assertIn("| 启动失败 / 评价后中断 | 0 次 / 0 次；均不计分，需按声明上限重跑 |", text)
         self.assertIn("`freeze.json`", text)
 

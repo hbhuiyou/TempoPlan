@@ -49,6 +49,8 @@
   "freeze": {
     "source_sha256": {},
     "config_sha256": {},
+    "policy_config": {},
+    "record_schema_version": 2,
     "layout_sha256": null,
     "evaluator_version": null,
     "allowed_control_modules": [],

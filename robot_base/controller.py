@@ -58,6 +58,11 @@ class ContinuousController:
         position, orientation = self._tcp(self.adapter.read_state())
         return position.tolist(), quaternion(orientation)
 
+    def tcp_pose_from_state(self, state):
+        """Return the TCP pose carried by one already-read adapter state."""
+        position, orientation = self._tcp(state)
+        return position.tolist(), quaternion(orientation)
+
     def capabilities(self):
         """Report the common commands supported by this controller."""
         actions = ["read_tcp_pose", "move_tcp_pose", "move_relative", "rotate_relative", "hold"]

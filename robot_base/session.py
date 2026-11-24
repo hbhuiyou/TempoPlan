@@ -181,7 +181,9 @@ class RobotSession:
         try:
             started = self._time()
             start_pose = self._pose()
-            if self._deadline_sim_s is not None and started >= self._deadline_sim_s:
+            if (self._deadline_sim_s is not None and
+                    (started >= self._deadline_sim_s or
+                     started + self._arm.dt > self._deadline_sim_s + 1e-9)):
                 status, reason = "time_limit", "Episode simulation budget reached"
             else:
                 details = self._actions[action.name](**deepcopy(action.parameters))

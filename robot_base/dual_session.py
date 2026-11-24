@@ -34,13 +34,16 @@ class DualRobotSession(RobotSession):
         super()._emit(event)
 
     def _pose(self):
-        return {
-            name: {
-                **session._pose(),
-                "gripper_opening": list(session._arm.adapter.read_state().gripper_opening),
+        poses = {}
+        for name, session in self._arms.items():
+            state = session._arm.adapter.read_state()
+            position, orientation = session._arm.tcp_pose_from_state(state)
+            poses[name] = {
+                "position_world_m": position,
+                "quaternion_wxyz": orientation,
+                "gripper_opening": list(state.gripper_opening),
             }
-            for name, session in self._arms.items()
-        }
+        return poses
 
     def capabilities(self):
         return {

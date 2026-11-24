@@ -67,6 +67,20 @@ class SuccessRecordTests(unittest.TestCase):
         self.assertEqual(record["run"], self.run)
         self.assertEqual(Path(record["episode"]), self.episode_path)
 
+    def test_require_success_reports_the_concrete_reason(self):
+        write(self.episode_path, self.episode)
+        require_success(self.root)
+        self.evidence.unlink()
+        with self.assertRaisesRegex(ValueError, "visual evidence is missing"):
+            require_success(self.root)
+
+    def test_events_hash_detects_truncation(self):
+        self.episode["events_sha256"] = sha256(self.events)
+        write(self.episode_path, self.episode)
+        self.assertIsNotNone(success_record(self.root))
+        self.events.write_text("", encoding="utf-8")
+        self.assertIsNone(success_record(self.root))
+
     def test_claimed_success_is_checked_against_underlying_results(self):
         for changes in (
             {"phase": "test"}, {"status": "execution_error"}, {"layout_id": "held_out"},

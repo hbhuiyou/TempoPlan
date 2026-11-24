@@ -22,6 +22,14 @@ def check_task_deadline(platform, layout_id, declared_s=None, *, required=False)
     return float(deadline)
 
 
+def validate_evaluator(evaluator):
+    """Require the boolean passed flag and text reason used by scoring and gates."""
+    if (not isinstance(evaluator, dict) or type(evaluator.get("passed")) is not bool
+            or not isinstance(evaluator.get("reason"), str)):
+        raise ValueError("Evaluator must return a boolean 'passed' and a text 'reason'")
+    return evaluator
+
+
 def inspect_platform(platform, arm, *, layout_id, directory, views=(), declared_deadline_s=None):
     """Reset an inspection layout and check capabilities, synchronized reads and evaluator shape."""
     deadline = check_task_deadline(platform, layout_id, declared_deadline_s, required=True)
@@ -35,11 +43,9 @@ def inspect_platform(platform, arm, *, layout_id, directory, views=(), declared_
     try:
         capabilities = session.capabilities()
         observation = session.observe(views)
-        evaluator = platform.evaluate()
+        evaluator = validate_evaluator(platform.evaluate())
         if float(platform.sim_time_s()) != observation["sim_time_s"]:
             raise ValueError("Evaluator advanced the simulation clock during inspection")
-        if not isinstance(evaluator, dict) or type(evaluator.get("passed")) is not bool or not isinstance(evaluator.get("reason"), str):
-            raise ValueError("Evaluator must return a boolean 'passed' and a text 'reason'")
         return {"layout_id": layout_id, "original_deadline_s": deadline,
                 "capabilities": capabilities, "observation": observation,
                 "evaluator": evaluator}

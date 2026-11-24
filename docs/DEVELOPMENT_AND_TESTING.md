@@ -50,7 +50,9 @@
 
 `run("test")` 在启动仿真前校验冻结条件和源码哈希，并调用 `test_ready()` 重新核验 `first_success` 指向的回合。回合必须在已声明的开发布局完成，且实验定义、源码哈希和策略与冻结记录一致。
 
-放行时回读原生评估器结果、`events.jsonl` 的动作反馈和终态视觉审核，用冻结定义里的原任务时限重新计分。审核引用的每张图像必须在该回合目录内，且 SHA-256 与归档一致。记录缺失、互相矛盾或重算失败时拒绝测试。新回合以相对于回合目录的路径记录审核图像，便于归档后复核。
+放行时回读原生评估器结果、`events.jsonl` 的动作反馈和终态视觉审核，用冻结定义里的原任务时限重新计分。审核引用的每张图像必须在该回合目录内，且 SHA-256 与归档一致。记录缺失、互相矛盾或重算失败时拒绝测试，并返回具体原因。新回合以相对于回合目录的路径记录审核图像，便于归档后复核。
+
+记录带 `schema_version`；新回合在完成时同时写入 `events_sha256`（动作日志摘要），旧记录缺该字段时跳过摘要校验但保留逐行动作检查。`policy_config` 可把闭包参数、实例配置、提示词哈希等影响决策的值纳入冻结身份。`max_infrastructure_retries` 仅用于读取旧配置，显式传入会产生弃用警告；新批次只声明 `max_unscored_retries`。
 
 每个布局只产生一个计分尝试；未计分尝试保留记录，但需要重跑：
 
@@ -73,6 +75,6 @@ from robot_base.report import write_task_report
 write_task_report(experiment, task_id="pick_up_the_tube", label="抓取试管")
 ```
 
-台账固定包含结论、指标、测试失败原因与数量、开发阶段失败原因与数量、用时口径，数据来自 `summary()` 和逐回合 `episode.json`。`sections=[("控制器错误的逐轮细节", "说明")]` 可追加任务特有的逐轮分析；`reason_labels` 可把原生失败原因映射为中文标签；`tz` 可传 `zoneinfo.ZoneInfo("Asia/Shanghai")` 让时间显示为本地时区。`Agent有效执行耗时` 按 `evaluation_started_epoch` 至 `finished_epoch` 逐轮累加，不含环境启动等待；启动失败和评价后中断只保留次数，不计入用时或成功率分母。
+台账固定包含结论、指标、测试失败原因与数量、开发阶段失败原因与数量、用时口径，数据来自 `summary()` 和逐回合 `episode.json`；指标直接列出仿真物理时间、测试端到端墙钟、标定用时和 Wilson 95% 区间。`sections=[("控制器错误的逐轮细节", "说明")]` 可追加任务特有的逐轮分析；`reason_labels` 可把原生失败原因映射为中文标签；`tz` 可传 `zoneinfo.ZoneInfo("Asia/Shanghai")` 让时间显示为本地时区。`Agent有效执行耗时` 按 `evaluation_started_epoch` 至 `finished_epoch` 逐轮累加，不含环境启动等待；启动失败和评价后中断只保留次数，不计入用时或成功率分母。
 
 最小示例的 `demo` 会在 `run/REPORT.md` 直接生成一份台账，不需要再单独调用 `write_task_report()`。

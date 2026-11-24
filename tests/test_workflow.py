@@ -345,6 +345,63 @@ class ExperimentTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "already has a scored attempt"):
             self.run_episode("test", "formal_a")
 
+    def test_evidence_hash_failure_does_not_create_a_first_success(self):
+        from unittest.mock import patch
+        import robot_base.experiment as module
+
+        original = module.sha256
+
+        def flaky(path):
+            if str(path).endswith(".ppm"):
+                raise OSError("cannot hash evidence")
+            return original(path)
+
+        with patch.object(module, "sha256", side_effect=flaky):
+            with self.assertRaisesRegex(OSError, "cannot hash evidence"):
+                self.run_episode("development", "practice")
+        episode = self.experiment.episodes()[-1]
+        self.assertEqual(episode["status"], "execution_error")
+        self.assertNotIn("score", episode)
+        self.assertIsNone(self.experiment.summary()["first_success"])
+        self.assertFalse((self.experiment.directory / "freeze.json").exists())
+
+    def test_policy_config_is_part_of_the_frozen_identity(self):
+        from robot_base.experiment import _policy_identity
+
+        def policy(session):
+            pass
+
+        self.assertNotEqual(_policy_identity(policy, {"seed": 1}),
+                            _policy_identity(policy, {"seed": 2}))
+
+    def test_formal_episode_rejects_non_boolean_evaluator(self):
+        self.run_episode("development", "practice")
+        self.platform.evaluate = lambda: {"passed": "false", "reason": "not a bool"}
+        with self.assertRaisesRegex(ValueError, "boolean 'passed'"):
+            self.run_episode("test", "formal_a")
+        attempt = self.experiment.episodes()[-1]
+        self.assertEqual(attempt["status"], "execution_error")
+        self.assertNotIn("score", attempt)
+
+    def test_startup_failure_is_unscored_and_retryable(self):
+        self.run_episode("development", "practice")
+        original = self.platform.reset
+
+        def fail_reset(*args, **kwargs):
+            raise RuntimeError("startup boom")
+
+        self.platform.reset = fail_reset
+        with self.assertRaisesRegex(RuntimeError, "startup boom"):
+            self.run_episode("test", "formal_a")
+        attempt = self.experiment.episodes()[-1]
+        self.assertEqual(attempt["failure_category"], "infrastructure_before_start")
+        self.assertFalse(attempt["evaluation_started"])
+        summary = self.experiment.summary()
+        self.assertEqual((summary["scored_tests"], summary["infrastructure_failures_before_start"]), (0, 1))
+        self.platform.reset = original
+        result = self.run_episode("test", "formal_a")
+        self.assertTrue(result["score"]["success_within_original_deadline"])
+
     def test_test_ready_requires_a_success_record(self):
         self.assertIsNone(self.experiment.success_record())
         with self.assertRaisesRegex(ValueError, "No verifiable development success"):

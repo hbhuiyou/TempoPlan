@@ -96,6 +96,15 @@ def render_task_report(*, task_id, label, summary, episodes, definition=None,
     if after_start:
         retry_row += f"（另评价后基础设施失败 {after_start} 次）"
     retry_row += "；均不计分，需按声明上限重跑 |"
+    sim = summary.get("test_sim_s")
+    sim_text = (f"{sim:.2f} 秒（{summary.get('test_sim_measured_attempts', 0)} 轮实测）"
+                if isinstance(sim, (int, float)) else "未测")
+    wall_text = _duration(summary.get("test_wall_s")) if isinstance(summary.get("test_wall_s"), (int, float)) else "未测"
+    calibration_text = (_duration(summary.get("calibration_wall_s"))
+                        if isinstance(summary.get("calibration_wall_s"), (int, float)) else "未测")
+    interval = summary.get("confidence_interval_95")
+    interval_text = (f"{interval[0]:.2%}–{interval[1]:.2%}"
+                     if isinstance(interval, (list, tuple)) and len(interval) == 2 else "未测")
     lines = [f"# {title or label + '（`' + task_id + '`）— 任务台账'}", "", "## 结论", "",
              f"{complete}成功率按原始评估汇总为 {rate_text}。"
              f"开发记录为 **{summary.get('development_rounds', 0)} 回合、{_duration(summary.get('development_wall_s'))}**；"
@@ -108,6 +117,10 @@ def render_task_report(*, task_id, label, summary, episodes, definition=None,
              f"开发至首次成功 {_duration(summary.get('first_success_wall_s'))} |",
              f"| 测试批次首轮开始 | {_moment(first_test_start, tz) if first_test_start else '未测'} |",
              f"| 测试结果 | {successes}/{scored} 成功 / 已评估；计划{planned}轮 |",
+             f"| 仿真物理时间 | {sim_text} |",
+             f"| 测试端到端墙钟 | {wall_text} |",
+             f"| 标定用时 | {calibration_text} |",
+             f"| Wilson 95% 区间 | {interval_text} |",
              f"| Agent有效执行耗时 | {_duration(effective) if timed else '未测'}（逐轮 `evaluation_started_epoch` 至 `finished_epoch` 累加；不含环境启动等待） |",
              retry_row,
              f"| 证据 | {'；'.join('`' + str(path) + '`' for path in evidence)} |", "",

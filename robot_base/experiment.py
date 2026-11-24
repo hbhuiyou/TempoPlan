@@ -13,13 +13,14 @@ import re
 import shutil
 from tempfile import TemporaryDirectory
 import time
+import warnings
 
 from . import records
 from .adapter import EpisodeAdapter, InfrastructureError
 from .dual_session import DualRobotSession
 from .evaluation import score_episode, wilson_interval
 from .io import json_default, sha256, write_json
-from .preflight import check_task_deadline
+from .preflight import check_task_deadline, validate_evaluator
 from .qualification import verify_qualification
 from .session import RobotSession
 
@@ -32,6 +33,7 @@ class ExperimentSpec:
     development_budget_s: float  # Compatibility field; must equal original_deadline_s.
     required_verdict: str
     condition: dict
+    policy_config: dict | None = None
     max_grasp_attempts: int = 2
     max_infrastructure_retries: int = 0  # Legacy alias; superseded by max_unscored_retries.
     max_unscored_retries: int = 10
@@ -55,6 +57,16 @@ class ExperimentSpec:
             raise ValueError("Declare valid grasp and unscored retry counts")
         if not self.required_verdict.strip() or not self.condition:
             raise ValueError("Declare the required visual verdict and experiment conditions")
+        if self.policy_config is not None:
+            if not isinstance(self.policy_config, dict):
+                raise ValueError("policy_config must be a JSON object")
+            try:
+                json.dumps(self.policy_config, sort_keys=True, allow_nan=False, default=json_default)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("policy_config must be JSON-serializable") from exc
+        if self.max_infrastructure_retries:
+            warnings.warn("max_infrastructure_retries is legacy; declare max_unscored_retries instead",
+                          DeprecationWarning, stacklevel=2)
         if self.test_review_source not in {"independent", "self_reviewed"}:
             raise ValueError("Declare the formal visual review source")
 
@@ -74,14 +86,18 @@ def _utc(epoch):
     return datetime.fromtimestamp(epoch, timezone.utc).isoformat()
 
 
-def _policy_identity(policy):
+def _policy_identity(policy, config=None):
     implementation = policy if inspect.isfunction(policy) or inspect.ismethod(policy) else type(policy)
     try:
         source = inspect.getsource(implementation)
     except (OSError, TypeError) as exc:
         raise ValueError("Use a policy callable with source code available to freeze") from exc
-    return {"module": implementation.__module__, "name": implementation.__qualname__,
-            "sha256": hashlib.sha256(source.encode("utf-8")).hexdigest()}
+    identity = {"module": implementation.__module__, "name": implementation.__qualname__,
+                "sha256": hashlib.sha256(source.encode("utf-8")).hexdigest()}
+    if config is not None:
+        payload = json.dumps(config, sort_keys=True, ensure_ascii=False, allow_nan=False, default=json_default)
+        identity["config_sha256"] = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    return identity
 
 
 def _failed_episode_category(row):
@@ -101,7 +117,7 @@ def _failed_episode_category(row):
 
 def _is_unscored(row):
     """An attempt that neither scores nor consumes the layout's formal slot."""
-    return row.get("status") == "infrastructure_error" or row.get("failure_category") == "interrupted"
+    return records.is_unscored(row)
 
 
 class Experiment:
@@ -180,8 +196,9 @@ class Experiment:
         files = [self._inside(self.root, name) for name in paths]
         return {path.relative_to(self.root).as_posix(): sha256(path) for path in files}
 
-    def _episodes(self):
-        return [_read(path) for path in sorted((self.directory / "episodes").glob("*/*/attempt_*/episode.json"))]
+    def _episodes(self, *, phase=None, layout=None):
+        pattern = Path("episodes") / (phase or "*") / (layout or "*") / "attempt_*" / "episode.json"
+        return [_read(path) for path in sorted(self.directory.glob(pattern.as_posix()))]
 
     def episodes(self):
         """Return the recorded episodes in run order."""
@@ -189,8 +206,8 @@ class Experiment:
 
     @staticmethod
     def _first_success(episodes):
-        return min((row for row in episodes if row["phase"] == "development" and
-                    row.get("score", {}).get("success_within_original_deadline")),
+        return min((row for row in episodes if row["phase"] == "development"
+                    and records.is_successful(row)),
                    key=lambda row: row["finished_epoch"], default=None)
 
     def pause_development(self, reason):
@@ -260,15 +277,16 @@ class Experiment:
             "sources": sources, "policy": first["policy"], "frozen_epoch": time.time(),
         })
 
-    def _verify_freeze(self, definition):
+    def _verify_freeze(self, definition, *, current_sources=None):
         path = self.directory / "freeze.json"
         if not path.is_file():
             raise ValueError("Complete and freeze development before formal evaluation")
         frozen = _read(path)
         if not records.has_first_success(frozen):
             raise ValueError("This freeze records no development success")
+        current = current_sources if current_sources is not None else self._sources(definition)
         if (frozen["definition_sha256"] != sha256(self.directory / "experiment.json") or
-                frozen["sources"] != self._sources(definition)):
+                frozen["sources"] != current):
             raise ValueError("Frozen experiment conditions or files changed")
         for name, digest in frozen["sources"].items():
             if sha256(self._inside(self.directory / "source_snapshot", name)) != digest:
@@ -291,11 +309,12 @@ class Experiment:
             definition_file = self.directory / "experiment.json"
             definition = _read(definition_file)
             spec = ExperimentSpec(**definition["spec"])
-            policy_identity = _policy_identity(policy)
+            policy_identity = _policy_identity(policy, spec.policy_config)
+            current_sources = self._sources(definition)
             if phase == "development":
                 if (self.directory / "freeze.json").exists():
                     raise ValueError("This experiment is frozen; create a new version to adjust the strategy")
-                previous = self._episodes()
+                previous = self._episodes(phase="development")
                 if self._first_success(previous) is not None:
                     raise ValueError("Development already succeeded; use the frozen test phase")
                 pauses = _read(self.directory / "pauses.json")
@@ -303,18 +322,17 @@ class Experiment:
                     raise ValueError("Development is paused")
                 layouts, budget = spec.development_layouts, spec.original_deadline_s
             elif phase == "test":
-                frozen = self._verify_freeze(definition)
+                frozen = self._verify_freeze(definition, current_sources=current_sources)
                 self.test_ready()
                 if frozen["policy"] != policy_identity:
                     raise ValueError("Policy callable differs from the frozen development policy")
-                previous = self._episodes()
                 layouts, budget = spec.test_layouts, spec.original_deadline_s
             else:
                 raise ValueError("Use development or test phase")
             if layout_id not in layouts:
                 raise ValueError("Layout was not declared for this phase")
             check_task_deadline(platform, layout_id, budget)
-            same = [row for row in previous if row["phase"] == phase and row["layout_id"] == layout_id]
+            same = self._episodes(phase=phase, layout=layout_id)
             if any(row["status"] == "running" for row in same):
                 raise ValueError("Reconcile the interrupted episode before starting another")
             if phase == "test":
@@ -351,8 +369,9 @@ class Experiment:
             episode_path = directory / "episode.json"
             episode = {
                 "run": run.as_posix(), "phase": phase, "layout_id": layout_id, "status": "running",
+                "schema_version": records.RECORD_SCHEMA_VERSION,
                 "started_epoch": time.time(), "evaluation_started": False,
-                "definition_sha256": sha256(definition_file), "source_hashes": self._sources(definition),
+                "definition_sha256": sha256(definition_file), "source_hashes": current_sources,
                 "policy": policy_identity,
             }
             if phase == "test" and (frozen["sources"] != episode["source_hashes"] or
@@ -396,7 +415,7 @@ class Experiment:
                 if not math.isfinite(elapsed) or elapsed < 0:
                     raise InfrastructureError("Platform returned an invalid elapsed simulation time")
                 episode["elapsed_sim_s"] = elapsed
-                native = platform.evaluate()
+                native = validate_evaluator(platform.evaluate())
                 visual = review(session.observe)
                 if platform.sim_time_s() != before_evaluation:
                     raise InfrastructureError("Evaluation or review advanced the simulation clock")
@@ -404,19 +423,20 @@ class Experiment:
                     raise ValueError("Visual review source differs from the declared test protocol")
                 evidence = [self._inside(directory, name).relative_to(directory).as_posix()
                             for name in visual.evidence]
+                hashes = {name: sha256(directory / name) for name in evidence}
                 if (episode["definition_sha256"] != sha256(definition_file) or
                         episode["source_hashes"] != self._sources(definition) or
-                        episode["policy"] != _policy_identity(policy)):
+                        episode["policy"] != _policy_identity(policy, spec.policy_config)):
                     raise ValueError("Experiment conditions or sources changed during execution")
-                episode["score"] = score_episode(
+                score = score_episode(
                     evaluator_passed=native["passed"], action_error=session.action_failed,
                     elapsed_sim_s=elapsed, original_deadline_s=spec.original_deadline_s,
                     development_budget_s=spec.development_budget_s, visual_verdict=visual.verdict,
                     required_verdict=spec.required_verdict, visual_evidence=evidence, review_source=visual.source,
                 )
-                episode.update(status="completed", evaluator=native,
+                episode.update(score=score, status="completed", evaluator=native,
                                visual_review={**asdict(visual), "evidence": evidence},
-                               visual_evidence_sha256={name: sha256(directory / name) for name in evidence})
+                               visual_evidence_sha256=hashes)
                 if not episode["score"]["deadline_met"]:
                     episode.update(failure_category="time_limit", reason="Original task deadline exceeded")
                 elif not session.action_failed and not episode["score"]["success_within_original_deadline"]:
@@ -429,16 +449,23 @@ class Experiment:
                 episode.update(status="infrastructure_error", failure_category=f"infrastructure_{stage}",
                                reason=str(exc))
             except Exception as exc:
-                episode.update(status="execution_error", reason=str(exc))
+                if not episode["evaluation_started"]:
+                    episode.update(status="infrastructure_error",
+                                   failure_category="infrastructure_before_start", reason=str(exc))
+                else:
+                    episode.update(status="execution_error", reason=str(exc))
                 failure = exc
             finally:
                 if session is not None:
                     session.close()
+                events = directory / "events.jsonl"
+                if events.is_file():
+                    episode["events_sha256"] = sha256(events)
                 episode.update(finished_epoch=time.time(), wall_s=time.monotonic() - started)
                 write_json(episode_path, episode)
             if failure is not None:
                 raise failure
-            if phase == "development" and episode.get("score", {}).get("success_within_original_deadline"):
+            if phase == "development" and records.is_successful(episode):
                 self._freeze(definition, episode)
             return episode
 
@@ -453,11 +480,10 @@ class Experiment:
         end = first["finished_epoch"] if first else frozen.get("frozen_epoch", time.time())
         pause_s = sum(max(0, min(end, row["end"] or end) - max(start, row["start"])) for row in paused)
         tests = [row for row in episodes if row["phase"] == "test"]
-        counted = [row for row in tests if row["evaluation_started"] and
-                   row["status"] in {"completed", "execution_error"} and not _is_unscored(row)]
-        successes = sum(bool(row.get("score", {}).get("success_within_original_deadline")) for row in counted)
+        counted = [row for row in tests if records.is_scored(row)]
+        successes = sum(records.is_successful(row) for row in counted)
         first_test_success = min(
-            (row for row in counted if row.get("score", {}).get("success_within_original_deadline")),
+            (row for row in counted if records.is_successful(row)),
             key=lambda row: row["finished_epoch"], default=None)
         planned = len(definition["spec"]["test_layouts"])
         test_sim_times = [elapsed for row in counted
