@@ -193,9 +193,11 @@ def main(argv=None):
             raise RuntimeError(f"Mock development did not reach first success: {developed['run']}")
         for layout in ("test_near", "test_far"):
             run_layout(experiment, platform, arm, "test", layout)
-        summary = experiment.summary()
+        episodes = experiment.episodes()
+        summary = experiment.summary(episodes=episodes)
         write_json(experiment.directory / "summary.json", summary)
-        write_task_report(experiment, task_id="minimal_task", label="最小示例任务")
+        write_task_report(experiment, task_id="minimal_task", label="最小示例任务",
+                          summary=summary, episodes=episodes)
         if summary["successes"] != summary["planned_tests"]:
             raise RuntimeError(f"Mock test did not pass every layout: {experiment.directory / 'summary.json'}")
         return summary

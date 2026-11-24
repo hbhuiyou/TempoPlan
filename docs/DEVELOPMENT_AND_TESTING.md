@@ -52,7 +52,7 @@
 
 放行时回读原生评估器结果、`events.jsonl` 的动作反馈和终态视觉审核，用冻结定义里的原任务时限重新计分。审核引用的每张图像必须在该回合目录内，且 SHA-256 与归档一致。记录缺失、互相矛盾或重算失败时拒绝测试，并返回具体原因。新回合以相对于回合目录的路径记录审核图像，便于归档后复核。
 
-记录带 `schema_version`；新回合在完成时同时写入 `events_sha256`（动作日志摘要），旧记录缺该字段时跳过摘要校验但保留逐行动作检查。`policy_config` 可把闭包参数、实例配置、提示词哈希等影响决策的值纳入冻结身份。`max_infrastructure_retries` 仅用于读取旧配置，显式传入会产生弃用警告；新批次只声明 `max_unscored_retries`。
+记录带 `schema_version`；新回合在完成时同时写入 `events_sha256`（动作日志摘要），旧记录缺该字段时跳过摘要校验但保留逐行动作检查。`policy_config` 可把闭包参数、实例配置、提示词哈希等影响决策的值纳入冻结身份。`max_infrastructure_retries` 只在读取缺少新字段的旧配置时映射并告警；新实验只写 `max_unscored_retries`。
 
 每个布局只产生一个计分尝试；未计分尝试保留记录，但需要重跑：
 
@@ -63,7 +63,7 @@
 | 评价前启动失败 | `status=infrastructure_error` | 否 | 否 | 是，受 `max_unscored_retries` 限制 |
 | 评价后中断（操作者确认） | `failure_category=interrupted` | 否 | 否 | 是，受 `max_unscored_retries` 限制 |
 
-未计分尝试在汇总中单列为 `interrupted_tests`、`infrastructure_failures_before_start`、`infrastructure_failures_after_start`，不计入 `scored_tests`、`success_rate`、`test_wall_s` 和 `test_sim_s`。`incomplete_tests = planned_tests - scored_tests`。`max_unscored_retries` 在批次开始前声明（默认 10）；旧的 `max_infrastructure_retries` 字段保留但不再使用。
+未计分尝试在汇总中单列为 `interrupted_tests`、`infrastructure_failures_before_start`、`infrastructure_failures_after_start`，不计入 `scored_tests`、`success_rate`、`test_wall_s` 和 `test_sim_s`。`incomplete_tests = planned_tests - scored_tests`。`max_unscored_retries` 在批次开始前声明（默认 10）；旧的 `max_infrastructure_retries` 只在旧配置读取时兼容，新配置不再写入。
 
 ## 生成任务台账
 

@@ -20,7 +20,7 @@ def _validated(jacobian, joints, limits):
 
 def analyze_jacobian(jacobian, joints, limits):
     j, q, bounds = _validated(jacobian, joints, limits)
-    _, sv, _ = np.linalg.svd(j, full_matrices=False)
+    sv = np.linalg.svd(j, compute_uv=False)
     rank = int(np.sum(sv > 1e-4))
     return {'arm_dof': len(q), 'jacobian_shape': list(j.shape),
             'jacobian_singular_values': sv.tolist(), 'rank_at_1e_minus_4': rank,
@@ -39,10 +39,7 @@ def limit_avoidance_velocity(jacobian, joints, limits, maximum_speed=.8):
     # Only bias the outer 30% of each half-range. The exact SVD projector
     # prevents this secondary objective from consuming full-rank task motion.
     inward = -np.sign(normalized)*np.clip((np.abs(normalized)-.7)/.3,0,1)*maximum_speed
-    u, sv, vt = np.linalg.svd(j, full_matrices=False)
-    cutoff = 1e-4 * (float(sv[0]) if sv.size else 0.)
-    inverse = np.divide(1., sv, out=np.zeros_like(sv), where=sv > cutoff)
-    projector = np.eye(len(q)) - (vt.T * inverse) @ u.T @ j
+    projector = np.eye(len(q))-np.linalg.pinv(j,rcond=1e-4)@j
     velocity = projector@inward
     scale = max(1.,float(np.max(np.abs(velocity)))/maximum_speed)
     return velocity/scale

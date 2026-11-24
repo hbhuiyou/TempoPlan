@@ -55,8 +55,7 @@ class ContinuousController:
 
     def read_tcp_pose(self):
         """Read the measured tool center point in the world frame."""
-        position, orientation = self._tcp(self.adapter.read_state())
-        return position.tolist(), quaternion(orientation)
+        return self.tcp_pose_from_state(self.adapter.read_state())
 
     def tcp_pose_from_state(self, state):
         """Return the TCP pose carried by one already-read adapter state."""

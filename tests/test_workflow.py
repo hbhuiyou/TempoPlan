@@ -374,6 +374,19 @@ class ExperimentTests(unittest.TestCase):
         self.assertNotEqual(_policy_identity(policy, {"seed": 1}),
                             _policy_identity(policy, {"seed": 2}))
 
+    def test_experiment_spec_keeps_positional_order_and_maps_legacy_retry(self):
+        spec = ExperimentSpec(("dev",), ("test",), 1., 1., "ok", {"model": "test"}, 3)
+        self.assertEqual(spec.max_grasp_attempts, 3)
+        payload = spec.to_definition()
+        self.assertNotIn("max_infrastructure_retries", payload)
+        legacy = {**payload, "max_infrastructure_retries": 2}
+        legacy.pop("max_unscored_retries", None)
+        with self.assertWarns(DeprecationWarning):
+            mapped = ExperimentSpec.from_definition(legacy)
+        self.assertEqual(mapped.max_unscored_retries, 2)
+        ignored = ExperimentSpec.from_definition({**legacy, "max_unscored_retries": 7})
+        self.assertEqual(ignored.max_unscored_retries, 7)
+
     def test_formal_episode_rejects_non_boolean_evaluator(self):
         self.run_episode("development", "practice")
         self.platform.evaluate = lambda: {"passed": "false", "reason": "not a bool"}

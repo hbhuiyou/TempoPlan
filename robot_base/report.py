@@ -142,11 +142,14 @@ def render_task_report(*, task_id, label, summary, episodes, definition=None,
     return "\n".join(lines)
 
 
-def write_task_report(experiment, *, task_id, label, filename="REPORT.md", **kwargs):
-    """Render the task ledger from a live experiment and write it beside the episodes."""
+def write_task_report(experiment, *, task_id, label, filename="REPORT.md",
+                      summary=None, episodes=None, **kwargs):
+    """Render the task ledger from one experiment snapshot and write it beside the episodes."""
     definition = json.loads((experiment.directory / "experiment.json").read_text(encoding="utf-8"))
-    text = render_task_report(task_id=task_id, label=label, summary=experiment.summary(),
-                              episodes=experiment.episodes(), definition=definition, **kwargs)
+    summary = experiment.summary() if summary is None else summary
+    episodes = experiment.episodes() if episodes is None else episodes
+    text = render_task_report(task_id=task_id, label=label, summary=summary,
+                              episodes=episodes, definition=definition, **kwargs)
     path = Path(experiment.directory) / filename
     path.write_text(text, encoding="utf-8", newline="\n")
     return path

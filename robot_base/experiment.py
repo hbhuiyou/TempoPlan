@@ -1,7 +1,7 @@
 """Portable development, freeze and held-out evaluation with durable run records."""
 from collections import Counter
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 import hashlib
 import inspect
@@ -33,12 +33,29 @@ class ExperimentSpec:
     development_budget_s: float  # Compatibility field; must equal original_deadline_s.
     required_verdict: str
     condition: dict
-    policy_config: dict | None = None
     max_grasp_attempts: int = 2
-    max_infrastructure_retries: int = 0  # Legacy alias; superseded by max_unscored_retries.
+    max_infrastructure_retries: int = 0  # Legacy input; read only through from_definition().
     max_unscored_retries: int = 10
     require_gripper: bool = False
     test_review_source: str = "independent"
+    policy_config: dict | None = field(default=None, kw_only=True)
+
+    @classmethod
+    def from_definition(cls, payload):
+        """Build a spec from experiment.json, mapping the legacy retry field once."""
+        data = dict(payload)
+        legacy = data.pop("max_infrastructure_retries", None)
+        if legacy not in (None, 0) and "max_unscored_retries" not in data:
+            warnings.warn("max_infrastructure_retries is legacy; use max_unscored_retries",
+                          DeprecationWarning, stacklevel=2)
+            data["max_unscored_retries"] = legacy
+        return cls(**data)
+
+    def to_definition(self):
+        """Serialize the spec without deprecated fields."""
+        data = asdict(self)
+        data.pop("max_infrastructure_retries", None)
+        return data
 
     def __post_init__(self):
         layouts = (*self.development_layouts, *self.test_layouts)
@@ -52,7 +69,6 @@ class ExperimentSpec:
         if not math.isclose(self.development_budget_s, self.original_deadline_s, rel_tol=0, abs_tol=1e-9):
             raise ValueError("Development budget must equal the platform original deadline; start a new experiment for legacy expanded-budget records")
         if (type(self.max_grasp_attempts) is not int or self.max_grasp_attempts < 1 or
-                type(self.max_infrastructure_retries) is not int or self.max_infrastructure_retries < 0 or
                 type(self.max_unscored_retries) is not int or self.max_unscored_retries < 0):
             raise ValueError("Declare valid grasp and unscored retry counts")
         if not self.required_verdict.strip() or not self.condition:
@@ -64,9 +80,6 @@ class ExperimentSpec:
                 json.dumps(self.policy_config, sort_keys=True, allow_nan=False, default=json_default)
             except (TypeError, ValueError) as exc:
                 raise ValueError("policy_config must be JSON-serializable") from exc
-        if self.max_infrastructure_retries:
-            warnings.warn("max_infrastructure_retries is legacy; declare max_unscored_retries instead",
-                          DeprecationWarning, stacklevel=2)
         if self.test_review_source not in {"independent", "self_reviewed"}:
             raise ValueError("Declare the formal visual review source")
 
@@ -147,11 +160,11 @@ class Experiment:
                              for path in certificates]
         calibration_wall_s = (sum(calibration_times) if all(value is not None for value in calibration_times)
                               else None)
-        json.dumps(asdict(spec), allow_nan=False)
+        json.dumps(spec.to_definition(), allow_nan=False)
         directory.mkdir(parents=True, exist_ok=False)
         instance = cls(directory, root)
         write_json(directory / "experiment.json", {
-            "spec": asdict(spec), "source_files": files,
+            "spec": spec.to_definition(), "source_files": files,
             "qualification": qualification,
             "calibration_wall_s": calibration_wall_s,
             "development_started_epoch": time.time(),
@@ -277,21 +290,21 @@ class Experiment:
             "sources": sources, "policy": first["policy"], "frozen_epoch": time.time(),
         })
 
-    def _verify_freeze(self, definition, *, current_sources=None):
+    def _verify_freeze(self, definition):
         path = self.directory / "freeze.json"
         if not path.is_file():
             raise ValueError("Complete and freeze development before formal evaluation")
         frozen = _read(path)
         if not records.has_first_success(frozen):
             raise ValueError("This freeze records no development success")
-        current = current_sources if current_sources is not None else self._sources(definition)
+        current = self._sources(definition)
         if (frozen["definition_sha256"] != sha256(self.directory / "experiment.json") or
                 frozen["sources"] != current):
             raise ValueError("Frozen experiment conditions or files changed")
         for name, digest in frozen["sources"].items():
             if sha256(self._inside(self.directory / "source_snapshot", name)) != digest:
                 raise ValueError(f"Frozen source snapshot changed: {name}")
-        return frozen
+        return frozen, current
 
     def success_record(self):
         """Return this experiment's verifiable first-success record, or None."""
@@ -308,10 +321,10 @@ class Experiment:
         with self._lock():
             definition_file = self.directory / "experiment.json"
             definition = _read(definition_file)
-            spec = ExperimentSpec(**definition["spec"])
+            spec = ExperimentSpec.from_definition(definition["spec"])
             policy_identity = _policy_identity(policy, spec.policy_config)
-            current_sources = self._sources(definition)
             if phase == "development":
+                current_sources = self._sources(definition)
                 if (self.directory / "freeze.json").exists():
                     raise ValueError("This experiment is frozen; create a new version to adjust the strategy")
                 previous = self._episodes(phase="development")
@@ -322,7 +335,7 @@ class Experiment:
                     raise ValueError("Development is paused")
                 layouts, budget = spec.development_layouts, spec.original_deadline_s
             elif phase == "test":
-                frozen = self._verify_freeze(definition, current_sources=current_sources)
+                frozen, current_sources = self._verify_freeze(definition)
                 self.test_ready()
                 if frozen["policy"] != policy_identity:
                     raise ValueError("Policy callable differs from the frozen development policy")
@@ -374,9 +387,6 @@ class Experiment:
                 "definition_sha256": sha256(definition_file), "source_hashes": current_sources,
                 "policy": policy_identity,
             }
-            if phase == "test" and (frozen["sources"] != episode["source_hashes"] or
-                                    frozen["definition_sha256"] != episode["definition_sha256"]):
-                raise ValueError("Frozen files changed while preparing the episode")
             directory.parent.mkdir(parents=True, exist_ok=True)
             with TemporaryDirectory(prefix=".attempt-", dir=directory.parent) as temporary:
                 prepared = Path(temporary)
@@ -469,9 +479,9 @@ class Experiment:
                 self._freeze(definition, episode)
             return episode
 
-    def summary(self, detail=False):
+    def summary(self, detail=False, *, episodes=None):
         definition = _read(self.directory / "experiment.json")
-        episodes = self._episodes()
+        episodes = self._episodes() if episodes is None else episodes
         first = self._first_success(episodes)
         freeze_path = self.directory / "freeze.json"
         frozen = _read(freeze_path) if freeze_path.is_file() else {}
