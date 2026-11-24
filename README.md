@@ -25,7 +25,7 @@ git switch -c Base-Platform Base
 python -m examples.minimal_task demo --directory results/my_first_run
 ~~~
 
-本地模拟示例依次完成接入检查、空载标定、开发和两个独立布局的测试。它在新目录生成观测、动作日志、`freeze.json` 和 `run/summary.json`。二次开发时从 [最小任务骨架](examples/minimal_task.py) 开始，替换平台适配器、任务策略与评估器，使用自己的实验目录和本轮运行证据。示例使用合成 RGB-D 数据和理想位置跟踪，具体仿真平台需另行验证。
+本地模拟示例依次完成接入检查、空载标定、开发和两个独立布局的测试。它在新目录生成观测、动作日志、`freeze.json`、`run/summary.json` 和单任务台账 `run/REPORT.md`。二次开发时从 [最小任务骨架](examples/minimal_task.py) 开始，替换平台适配器、任务策略与评估器，使用自己的实验目录和本轮运行证据。示例使用合成 RGB-D 数据和理想位置跟踪，具体仿真平台需另行验证。
 
 ## 如何使用
 

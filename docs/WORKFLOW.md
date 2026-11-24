@@ -4,7 +4,7 @@
 
 ## 最小任务骨架
 
-从项目根目录执行 `python -m examples.minimal_task demo --directory results/my_first_run`。使用新目录或空目录，示例会自行生成标定、开发证据、冻结记录和测试报告。也可按阶段使用 `inspect`、`calibrate`、`development`、`test test_near`、`test test_far` 和 `status`，各命令使用同一个 `--directory`。`demo` 会将汇总写到 `run/summary.json`，`status` 会从现有回合生成最新汇总。二次开发时用本平台实现替换示例的 `MockPlatform`，并实现本任务的策略、评估和审图。
+从项目根目录执行 `python -m examples.minimal_task demo --directory results/my_first_run`。使用新目录或空目录，示例会自行生成标定、开发证据、冻结记录和测试报告。也可按阶段使用 `inspect`、`calibrate`、`development`、`test test_near`、`test test_far` 和 `status`，各命令使用同一个 `--directory`。`demo` 会将汇总写到 `run/summary.json`，并生成单任务台账 `run/REPORT.md`；`status` 会从现有回合生成最新汇总。二次开发时用本平台实现替换示例的 `MockPlatform`，并实现本任务的策略、评估和审图。
 
 ## 空载标定
 

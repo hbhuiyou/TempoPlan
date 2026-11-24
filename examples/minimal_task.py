@@ -13,6 +13,7 @@ from robot_base.io import json_default, write_json
 from robot_base.perception import point_from_pixel
 from robot_base.preflight import check_task_deadline, inspect_platform
 from robot_base.qualification import calibrate, verify_qualification
+from robot_base.report import write_task_report
 from robot_base.session import Action
 
 
@@ -194,6 +195,7 @@ def main(argv=None):
             run_layout(experiment, platform, arm, "test", layout)
         summary = experiment.summary()
         write_json(experiment.directory / "summary.json", summary)
+        write_task_report(experiment, task_id="minimal_task", label="最小示例任务")
         if summary["successes"] != summary["planned_tests"]:
             raise RuntimeError(f"Mock test did not pass every layout: {experiment.directory / 'summary.json'}")
         return summary

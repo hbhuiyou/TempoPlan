@@ -39,6 +39,8 @@ def _moment(epoch, tz):
 
 def _moment_pair(epoch, tz):
     moment = datetime.fromtimestamp(epoch, tz=timezone.utc)
+    if tz is None:
+        return f"{moment:%Y-%m-%d %H:%M:%S} UTC"
     return f"{_moment(epoch, tz)}；UTC {moment.isoformat()}"
 
 

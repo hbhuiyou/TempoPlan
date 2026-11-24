@@ -17,8 +17,11 @@ class MinimalTaskTests(unittest.TestCase):
             self.assertEqual((summary["development_rounds"], summary["successes"], summary["planned_tests"]),
                              (1, 2, 2))
             for name in ("inspection/inspection.json", "calibration/qualification.json",
-                         "run/freeze.json", "run/summary.json"):
+                         "run/freeze.json", "run/summary.json", "run/REPORT.md"):
                 self.assertTrue((directory / name).is_file(), name)
+            report = (directory / "run/REPORT.md").read_text(encoding="utf-8")
+            self.assertIn("最小示例任务", report)
+            self.assertIn("## 指标", report)
 
     def test_inspection_rejects_evaluator_advancing_clock(self):
         platform = MockPlatform()

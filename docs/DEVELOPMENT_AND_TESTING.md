@@ -74,3 +74,5 @@ write_task_report(experiment, task_id="pick_up_the_tube", label="抓取试管")
 ```
 
 台账固定包含结论、指标、测试失败原因与数量、开发阶段失败原因与数量、用时口径，数据来自 `summary()` 和逐回合 `episode.json`。`sections=[("控制器错误的逐轮细节", "说明")]` 可追加任务特有的逐轮分析；`reason_labels` 可把原生失败原因映射为中文标签；`tz` 可传 `zoneinfo.ZoneInfo("Asia/Shanghai")` 让时间显示为本地时区。`Agent有效执行耗时` 按 `evaluation_started_epoch` 至 `finished_epoch` 逐轮累加，不含环境启动等待；启动失败和评价后中断只保留次数，不计入用时或成功率分母。
+
+最小示例的 `demo` 会在 `run/REPORT.md` 直接生成一份台账，不需要再单独调用 `write_task_report()`。
