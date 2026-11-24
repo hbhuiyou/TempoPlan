@@ -9,6 +9,7 @@ from robot_base.io import write_json
 from robot_base.motion import MotionContract
 from robot_base.preflight import inspect_platform
 from robot_base.qualification import calibrate, verify_qualification
+from robot_base.report import write_task_report
 
 from pour_liquid.platform import LAYOUTS, VIEWS
 
@@ -60,9 +61,9 @@ def run(platform, args):
     deadline = platform.task_deadline_s(DEVELOPMENT)
     spec = ExperimentSpec(
         development_layouts=(DEVELOPMENT,), test_layouts=TEST_LAYOUTS,
-        original_deadline_s=deadline, development_budget_s=deadline,
+        original_deadline_s=deadline,
         required_verdict=VERDICT, require_gripper=True,
-        max_grasp_attempts=1, max_infrastructure_retries=0, test_review_source="self_reviewed",
+        max_unscored_retries=0, test_review_source="self_reviewed",
         condition={
             "task": "LabUtopia Level-2 Pour Liquid",
             "model": "zero-shot RGB-D geometry with rolling 90/10 case references",
@@ -78,6 +79,7 @@ def run(platform, args):
             },
             "case_reference": {"mode": "rolling_completed", "decision_priority": "90/10",
                                "success_role": "primary_judgment", "failure_role": "risk_review_and_refinement"},
+            "max_grasp_attempts": 1,
             "allowed_control_modules": ["move_tcp_pose", "open_gripper", "close_gripper", "hold"],
             "online_parameter_rules": {
                 "positions": "Read both beaker rims and current TCP from synchronized RGB-D.",
@@ -104,5 +106,9 @@ def run(platform, args):
     episode = experiment.run("development", DEVELOPMENT, arm=arm, platform=platform,
                              identity=identity, policy=policy, review=review)
     write_json(args.output / "episode.json", episode)
-    write_json(args.experiment / "summary.json", experiment.summary())
+    episodes = experiment.episodes()
+    summary = experiment.summary(episodes=episodes)
+    write_json(args.experiment / "summary.json", summary)
+    write_task_report(experiment, task_id="pour_liquid", label="LabUtopia Level-2 Pour Liquid",
+                      summary=summary, episodes=episodes)
     print(f"POUR_EPISODE {episode.get('score')} {episode.get('reason')}", flush=True)

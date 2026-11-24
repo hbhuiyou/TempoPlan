@@ -167,9 +167,10 @@ class ShakePlatform:
         current = self.robot.get_joint_positions()[self.arm_indices]
         self.robot.apply_action(ArticulationAction(joint_positions=current, joint_indices=self.arm_indices))
 
-    def set_gripper(self, *, closed):
+    def set_gripper(self, *, closed, remaining_sim_s=None):
         n_steps = 36
-        if self.evaluation_state is not None and self.ticks + n_steps > self.frame_limit:
+        if ((self.evaluation_state is not None and self.ticks + n_steps > self.frame_limit)
+                or (remaining_sim_s is not None and n_steps * self.dt > remaining_sim_s + 1e-9)):
             from robot_base.session import _SimulationDeadline
             raise _SimulationDeadline("Gripper action would exceed the original Shake deadline")
         self.stop_motion()

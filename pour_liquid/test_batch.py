@@ -15,6 +15,8 @@ import time
 from robot_base.experiment import Experiment
 from robot_base.evaluation import wilson_interval
 from robot_base.io import sha256, write_json
+from robot_base.records import is_scored, require_success
+from robot_base.report import write_task_report
 from pour_liquid.case_memory import build_casebook, episode_case, load_development_cases
 
 
@@ -36,6 +38,8 @@ def collect_test_cases(directory, rows):
         if not episode_path.is_file():
             continue
         episode = json.loads(episode_path.read_text())
+        if not is_scored(episode):
+            continue
         trace_path = episode_path.parent / "decision_trace.json"
         parameters = json.loads(trace_path.read_text()).get("parameters", {}) if trace_path.is_file() else {}
         case = episode_case(f"test:{row['layout_id']}", episode, parameters)
@@ -44,33 +48,11 @@ def collect_test_cases(directory, rows):
     return cases
 
 
-def require_success_record(directory):
-    """Refuse a formal batch unless this experiment records a verifiable first success."""
-    directory = Path(directory)
-    freeze_path = directory / "freeze.json"
-    if not freeze_path.is_file():
-        raise ValueError(
-            "No verifiable development success: freeze.json is missing under " + str(directory)
-            + ". Complete a development episode first, tell the reproducer which route you take, "
-            "and do not run this formal batch before that decision")
-    frozen = json.loads(freeze_path.read_text())
-    first = frozen.get("first_success")
-    if not first:
-        raise ValueError("freeze.json records no first success; complete development before testing")
-    episode_path = directory / first / "episode.json"
-    if not episode_path.is_file():
-        raise ValueError("First-success episode record is missing: " + str(episode_path))
-    episode = json.loads(episode_path.read_text())
-    if not episode.get("score", {}).get("success_within_original_deadline"):
-        raise ValueError("Recorded first success is not within the original deadline: " + first)
-    return frozen
-
-
 def verify_experiment(directory):
-    require_success_record(directory)
+    require_success(directory)
     experiment = Experiment(directory, ROOT)
     definition = json.loads((directory / "experiment.json").read_text())
-    frozen = experiment._verify_freeze(definition)
+    frozen, _ = experiment._verify_freeze(definition)
     layouts = definition["spec"]["test_layouts"]
     seeds = definition["spec"]["condition"]["layout_seeds"]
     if len(layouts) != COUNT or layouts != [f"test_{index:02d}" for index in range(COUNT)]:
@@ -170,6 +152,7 @@ def main():
         if episode_path.is_file():
             episode = json.loads(episode_path.read_text())
             row.update(episode=str(episode_path.relative_to(directory)),
+                       scored=is_scored(episode),
                        native_passed=episode.get("evaluator", {}).get("passed"),
                        native_reason=episode.get("evaluator", {}).get("reason"),
                        elapsed_sim_s=episode.get("elapsed_sim_s"),
@@ -189,7 +172,8 @@ def main():
     manifest["last_range"] = [args.start, args.end]
     manifest["finished_at_epoch"] = time.time()
     manifest["batch_wall_s"] = time.time() - batch_start
-    scored = [row for row in manifest["runs"] if "native_passed" in row]
+    scored = [row for row in manifest["runs"]
+              if row.get("scored") and isinstance(row.get("native_passed"), bool)]
     native_successes = sum(bool(row["native_passed"]) for row in scored)
     manifest["native_summary"] = {
         "planned": COUNT,
@@ -201,9 +185,15 @@ def main():
         "confidence_interval_95": wilson_interval(native_successes, len(scored)),
     }
     write_json(directory / "test_manifest.json", manifest)
-    write_json(directory / "summary.json", experiment.summary())
+    episodes = experiment.episodes()
+    summary = experiment.summary(episodes=episodes)
+    write_json(directory / "summary.json", summary)
     write_json(directory / "native_summary.json", manifest["native_summary"])
-    Experiment(directory, ROOT)._verify_freeze(definition)
+    write_task_report(experiment, task_id="pour_liquid", label="LabUtopia Level-2 Pour Liquid",
+                      summary=summary, episodes=episodes,
+                      evidence=("experiment.json", "freeze.json", "summary.json", "episodes/",
+                                "test_manifest.json", "native_summary.json"))
+    experiment._verify_freeze(definition)
     print(f"POUR_BATCH_COMPLETE native={native_successes}/{len(scored)}", flush=True)
 
 

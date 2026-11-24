@@ -148,8 +148,8 @@ class PourPlatform(ShakePlatform):
         self.track = []
         self._score_frame()
 
-    def set_gripper(self, *, closed):
-        super().set_gripper(closed=closed)
+    def set_gripper(self, *, closed, remaining_sim_s=None):
+        super().set_gripper(closed=closed, remaining_sim_s=remaining_sim_s)
         if closed:
             aperture = self.robot.get_joint_positions()[self.fingers]
             if np.all(aperture > .009):

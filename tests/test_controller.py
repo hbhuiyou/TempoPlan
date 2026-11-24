@@ -153,7 +153,7 @@ class ContinuousControllerTests(unittest.TestCase):
                 super().__init__()
                 self.opening = 1.
 
-            def set_gripper(self, *, closed):
+            def set_gripper(self, *, closed, remaining_sim_s=None):
                 self.opening = .4 if closed else 1.
 
             def read_state(self):

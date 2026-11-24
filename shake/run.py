@@ -17,6 +17,11 @@ def main():
     parser.add_argument("--tool", type=Path)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    if args.phase == "test":
+        if args.experiment is None:
+            parser.error("Formal testing requires --experiment")
+        from robot_base.records import require_success
+        require_success(args.experiment)
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     repo = Path(os.environ.get("LABUTOPIA_REPO", "/root/LabUtopia")).resolve()

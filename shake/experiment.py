@@ -8,6 +8,7 @@ from robot_base.io import write_json
 from robot_base.motion import MotionContract
 from robot_base.preflight import inspect_platform
 from robot_base.qualification import calibrate, verify_qualification
+from robot_base.report import write_task_report
 
 from shake.policy import policy, review
 from shake.protocol import DEVELOPMENT, HELD_OUT, LAYOUTS, PLAN, PLAN_PATH
@@ -48,25 +49,30 @@ def run_phase(platform, args, output):
         deadline = platform.task_deadline_s(DEVELOPMENT[0])
         spec = ExperimentSpec(
             development_layouts=DEVELOPMENT, test_layouts=HELD_OUT,
-            original_deadline_s=deadline, development_budget_s=deadline,
+            original_deadline_s=deadline,
             required_verdict=PLAN["task"]["required_visual_verdict"], require_gripper=True,
-            max_grasp_attempts=PLAN["budgets"]["max_grasp_attempts"],
-            max_infrastructure_retries=0, test_review_source=PLAN["report"]["visual_review_source"],
+            max_unscored_retries=0, test_review_source=PLAN["report"]["visual_review_source"],
             condition={
                 "task": "LabUtopia Level-1 Shake", "model": "Deterministic RGB-D policy",
                 "native_evaluator": identity["configuration"]["evaluation_sha256"],
                 "layout_seeds": LAYOUTS,
                 "case_reference": PLAN["case_reference"],
+                "max_grasp_attempts": PLAN["budgets"]["max_grasp_attempts"],
                 "allowed_control_modules": PLAN["freeze"]["allowed_control_modules"],
                 "online_parameter_rules": PLAN["freeze"]["online_parameter_rules"],
             },
         )
-        sources = [*ROOT.glob("shake/*.py"), ROOT / "shake/run.sh", PLAN_PATH, *ROOT.glob("robot_base/*.py")]
+        sources = [*ROOT.glob("shake/*.py"), ROOT / "shake/run.sh", PLAN_PATH,
+                   *ROOT.glob("robot_base/*.py"), args.tool.resolve()]
         experiment = Experiment.create(args.experiment, ROOT, spec, source_files=sources,
                                        qualification=args.qualification)
     layout_id = args.layout or (DEVELOPMENT[0] if args.phase == "development" else None)
     episode = experiment.run(args.phase, layout_id, arm=arm, platform=platform,
                              identity=identity, policy=policy, review=review)
     write_json(output / "episode.json", episode)
-    write_json(args.experiment / "summary.json", experiment.summary())
+    episodes = experiment.episodes()
+    summary = experiment.summary(episodes=episodes)
+    write_json(args.experiment / "summary.json", summary)
+    write_task_report(experiment, task_id="shake", label="LabUtopia Level-1 Shake",
+                      summary=summary, episodes=episodes)
     print(f"SHAKE_EPISODE {args.phase} {layout_id} {episode.get('score')} {episode.get('reason')}", flush=True)

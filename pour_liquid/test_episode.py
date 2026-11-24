@@ -15,6 +15,14 @@ def main():
     parser.add_argument("--casebook", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    from pour_liquid.test_batch import verify_experiment
+
+    experiment, definition = verify_experiment(args.experiment)
+    if args.layout not in definition["spec"]["test_layouts"]:
+        raise ValueError(f"Undeclared formal test layout: {args.layout}")
+    expected_seed = definition["spec"]["condition"]["layout_seeds"].get(args.layout)
+    if expected_seed != args.seed:
+        raise ValueError(f"Seed mismatch for {args.layout}: {args.seed} != {expected_seed}")
     args.output.mkdir(parents=True, exist_ok=False)
     repo = Path(os.environ.get("LABUTOPIA_REPO", "/root/LabUtopia")).resolve()
     sys.path.insert(0, str(repo))
@@ -38,22 +46,13 @@ def main():
         from pour_liquid.platform import LAYOUTS, PourPlatform
         from pour_liquid.policy import configure_case_memory, policy, review
         from robot_base.io import write_json
-        from robot_base.experiment import Experiment
-
-        definition = json.loads((args.experiment / "experiment.json").read_text())
-        if args.layout not in definition["spec"]["test_layouts"]:
-            raise ValueError(f"Undeclared formal test layout: {args.layout}")
-        expected_seed = definition["spec"]["condition"]["layout_seeds"].get(args.layout)
-        if expected_seed != args.seed:
-            raise ValueError(f"Seed mismatch for {args.layout}: {args.seed} != {expected_seed}")
         LAYOUTS[args.layout] = args.seed
         casebook = json.loads(args.casebook.read_text())
         configure_case_memory(casebook, args.output / "decision_trace.json")
         platform = PourPlatform(repo)
         qualification = Path(definition["qualification"])
-        tool = json.loads((Path.cwd() / qualification.parent.parent / "tool.json").read_text())
+        tool = json.loads((experiment.root / qualification.parent.parent / "tool.json").read_text())
         arm = controller(platform, tool)
-        experiment = Experiment(args.experiment, Path.cwd())
         episode = experiment.run("test", args.layout, arm=arm, platform=platform,
                                  identity=platform.identity(), policy=policy, review=review)
         write_json(args.output / "episode.json", episode)

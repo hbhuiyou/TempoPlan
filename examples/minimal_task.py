@@ -13,6 +13,7 @@ from robot_base.io import json_default, write_json
 from robot_base.perception import point_from_pixel
 from robot_base.preflight import check_task_deadline, inspect_platform
 from robot_base.qualification import calibrate, verify_qualification
+from robot_base.report import write_task_report
 from robot_base.session import Action
 
 
@@ -123,9 +124,9 @@ def open_experiment(directory, platform, *, interactive, agent_timeout_s, create
     run = directory / "run"
     if run.exists() or not create:
         return Experiment(run, ROOT)
-    deadline = check_task_deadline(platform, "practice", required=True)
+    deadline = check_task_deadline(platform, "practice")
     spec = ExperimentSpec(
-        ("practice",), ("test_near", "test_far"), deadline, deadline, GOAL_VERDICT,
+        ("practice",), ("test_near", "test_far"), deadline, GOAL_VERDICT,
         {"task": "reach the marker", "model": "external agent" if interactive else "demo fixture",
          "agent_timeout_s": agent_timeout_s if interactive else None},
         test_review_source="self_reviewed" if interactive else "independent",
@@ -192,8 +193,11 @@ def main(argv=None):
             raise RuntimeError(f"Mock development did not reach first success: {developed['run']}")
         for layout in ("test_near", "test_far"):
             run_layout(experiment, platform, arm, "test", layout)
-        summary = experiment.summary()
+        episodes = experiment.episodes()
+        summary = experiment.summary(episodes=episodes)
         write_json(experiment.directory / "summary.json", summary)
+        write_task_report(experiment, task_id="minimal_task", label="最小示例任务",
+                          summary=summary, episodes=episodes)
         if summary["successes"] != summary["planned_tests"]:
             raise RuntimeError(f"Mock test did not pass every layout: {experiment.directory / 'summary.json'}")
         return summary

@@ -15,83 +15,10 @@ from robot_base.geometry import rotation
 from robot_base.perception import point_from_pixel
 from robot_base.qualification import calibrate, verify_qualification
 from robot_base.session import Action, RobotSession
+from robot_base.testing import SimulatedPlatform, check_adapter_contract
 
 
 TOOL = {"position_m": [0., 0., .1], "quaternion_wxyz": [1., 0., 0., 0.]}
-
-
-class SimulatedPlatform:
-    camera_views = ("inspection",)
-    supports_joint_posture = True
-
-    def __init__(self, dt=1 / 60):
-        self.dt = dt
-        self.infrastructure_failures = set()
-        self.layout_ids = []
-        self.directory = None
-        self.reset_state()
-
-    def reset_state(self):
-        self.position = np.zeros(3)
-        self.quaternion = [1., 0., 0., 0.]
-        self.opening = 1.
-        self.ticks = 0
-        self.commands = []
-        self.frames = 0
-        self.stop_called = False
-        self.limit_x = None
-
-    def reset(self, layout_id, directory):
-        self.layout_ids.append(layout_id)
-        if layout_id in self.infrastructure_failures:
-            self.infrastructure_failures.remove(layout_id)
-            raise InfrastructureError("simulator failed to initialize")
-        self.reset_state()
-        self.directory = directory
-
-    def sim_time_s(self):
-        return self.dt * self.ticks
-
-    def read_state(self):
-        return ArmState(self.position.copy(), self.quaternion, 0., [self.opening])
-
-    def step(self, command):
-        if self.limit_x is not None and command.ee_position_world_m[0] > self.limit_x:
-            raise MotionLimitError("workspace limit")
-        self.commands.append(command)
-        self.position = np.asarray(command.ee_position_world_m)
-        self.quaternion = command.ee_quaternion_wxyz
-        self.ticks += 1
-
-    def stop_motion(self):
-        self.stop_called = True
-
-    def set_gripper(self, *, closed):
-        self.opening = 0. if closed else 1.
-        self.ticks += 1
-
-    def capture(self, views):
-        pixel = np.zeros((5, 5, 3), dtype=np.uint8)
-        if self.directory is not None:
-            path = self.directory / f"frame_{self.frames:03d}.ppm"
-            path.write_bytes(b"P6\n5 5\n255\n" + pixel.tobytes())
-            pixel = path
-            self.frames += 1
-        return {name: {"rgb": pixel, "depth_m": np.ones((5, 5)),
-                       "K": [[2, 0, 2], [0, 2, 2], [0, 0, 1]],
-                       "position_world_m": [0., 0., 0.],
-                       "quat_world_from_optical_wxyz": [1., 0., 0., 0.]}
-                for name in views}
-
-    def read_contacts(self):
-        return [{"sensor": "tool", "force_world_n": [0., 0., 1.]}]
-
-    def apply_force(self, command):
-        self.force_command = command
-        self.ticks += 1
-
-    def evaluate(self):
-        return {"passed": True, "reason": "synthetic evaluator"}
 
 
 class SessionTests(unittest.TestCase):
@@ -180,6 +107,33 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(all(row["success"] for row in reports))
         np.testing.assert_allclose(reports[-1]["end_tcp_pose"]["position_world_m"], [0., -.03, .1])
 
+    def test_force_duration_is_clamped_to_the_episode_budget(self):
+        session = RobotSession(self.arm, self.platform, force=self.platform, deadline_sim_s=.05)
+        obs = session.observe()
+        result = session.execute(Action("apply_force", {"direction_world": [0., 1., 0.],
+                                                       "force_n": 1., "max_travel_m": .01,
+                                                       "max_duration_s": 1.}),
+                                 measurement_id=obs["measurement_id"])
+        self.assertTrue(result["success"])
+        self.assertLessEqual(self.platform.force_command.max_duration_s, .05)
+
+    def test_gripper_receives_remaining_budget_when_supported(self):
+        class Budgeted(SimulatedPlatform):
+            seen = None
+
+            def set_gripper(self, *, closed, remaining_sim_s=None):
+                self.seen = remaining_sim_s
+                super().set_gripper(closed=closed, remaining_sim_s=remaining_sim_s)
+
+        platform = Budgeted()
+        arm = ContinuousController(platform, TOOL, gripper=platform)
+        session = RobotSession(arm, platform, deadline_sim_s=.05, allow_gripper=True)
+        obs = session.observe()
+        result = session.execute(Action("close_gripper", {"remaining_sim_s": 1.}),
+                                 measurement_id=obs["measurement_id"])
+        self.assertTrue(result["success"])
+        self.assertAlmostEqual(platform.seen, .05)
+
     def test_optional_force_contact_and_posture_have_explicit_contracts(self):
         self.assertFalse(self.session.capabilities()["contact_sensing"])
         self.assertNotIn("apply_force", self.session.capabilities()["actions"])
@@ -209,8 +163,8 @@ class SecondArm(SimulatedPlatform):
         super().step(command)
         self.scene.ticks += 1
 
-    def set_gripper(self, *, closed):
-        super().set_gripper(closed=closed)
+    def set_gripper(self, *, closed, remaining_sim_s=None):
+        super().set_gripper(closed=closed, remaining_sim_s=remaining_sim_s)
         self.scene.ticks += 1
 
 
@@ -225,7 +179,7 @@ class DualArmTests(unittest.TestCase):
         self.events = []
         self.session = DualRobotSession(
             self.arms, self.scene, allow_gripper={"fixture": True, "assembly": True},
-            max_grasp_attempts=1, deadline_sim_s=.03, record=self.events.append,
+            deadline_sim_s=.03, record=self.events.append,
         )
 
     def test_both_arms_share_measurement_time_and_failure(self):
@@ -248,15 +202,16 @@ class DualArmTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "cannot execute"):
             self.session.execute(action, arm="assembly", measurement_id=self.session.observe()["measurement_id"])
 
-    def test_grasp_attempts_are_counted_per_arm(self):
+    def test_both_arms_count_grasps_against_the_shared_deadline(self):
         action = Action("close_gripper", {})
-        for arm in self.arms:
+        for arm in ("fixture", "assembly", "fixture"):
             report = self.session.execute(action, arm=arm,
-                                          measurement_id=self.session.observe()["measurement_id"])
+                                          measurement_id=self.session.observe(["inspection"])["measurement_id"])
             self.assertTrue(report["success"])
-        with self.assertRaisesRegex(ValueError, "Grasp attempt limit"):
-            self.session.execute(action, arm="fixture",
-                                 measurement_id=self.session.observe()["measurement_id"])
+        report = self.session.execute(action, arm="assembly",
+                                      measurement_id=self.session.observe(["inspection"])["measurement_id"])
+        self.assertEqual(report["status"], "time_limit")
+        self.assertEqual(self.session.grasp_attempts, 3)
 
     def test_axial_step_uses_current_tcp_and_world_axis(self):
         action = axial_step(self.session.observe(), arm="assembly", axis_world=[0, 0, 2],
@@ -280,6 +235,15 @@ class DualArmTests(unittest.TestCase):
         self.assertTrue(self.session.action_failed)
 
 
+class TestingContractTests(unittest.TestCase):
+    def test_deadline_simulated_platform_satisfies_the_adapter_contract(self):
+        platform = SimulatedPlatform(deadline_s=.75)
+        with tempfile.TemporaryDirectory() as directory:
+            check_adapter_contract(self, platform, layout_id="practice",
+                                   directory=Path(directory), views=("inspection",))
+            self.assertEqual(platform.task_deadline_s("practice"), .75)
+
+
 class ExperimentTests(unittest.TestCase):
     def setUp(self):
         self.scratch = tempfile.TemporaryDirectory()
@@ -297,9 +261,9 @@ class ExperimentTests(unittest.TestCase):
             speed_m_s=.1, angular_speed_rad_s=.5, position_tolerance_m=.005,
             orientation_tolerance_rad=.02, gripper=True,
         )
-        spec = ExperimentSpec(("practice",), ("formal_a", "formal_b"), .5, .5, "goal_verified",
-                              {"model": "test-model", "policy": "frozen"}, max_infrastructure_retries=1,
-                              require_gripper=True)
+        spec = ExperimentSpec(("practice",), ("formal_a", "formal_b"), .5, "goal_verified",
+                              {"model": "test-model", "policy": "frozen"},
+                              policy_config={"seed": 1}, require_gripper=True)
         self.experiment = Experiment.create(self.root / "run", self.root, spec,
                                             source_files=[self.source], qualification=self.qualification)
 
@@ -345,7 +309,7 @@ class ExperimentTests(unittest.TestCase):
             peer.reset_state()
 
         self.platform.reset = reset_both
-        spec = ExperimentSpec(("dev",), ("formal",), .5, .5, "goal_verified",
+        spec = ExperimentSpec(("dev",), ("formal",), .5, "goal_verified",
                               {"model": "test-model"}, require_gripper=True)
         qualifications = {"fixture": self.qualification, "assembly": peer_certificate}
         experiment = Experiment.create(
@@ -383,7 +347,7 @@ class ExperimentTests(unittest.TestCase):
             self.run_episode("development", "practice")
         self.experiment.resume_development()
         development = self.run_episode("development", "practice")
-        self.assertTrue(development["score"]["success_within_development_budget"])
+        self.assertTrue(development["score"]["success_within_original_deadline"])
         self.assertEqual((self.root / "run/source_snapshot/frozen_policy.py").read_bytes(),
                          self.source.read_bytes())
         with self.assertRaisesRegex(RuntimeError, "ended"):
@@ -400,7 +364,225 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual(summary["test_sim_measured_attempts"], 1)
         self.assertEqual(summary["test_sim_s"], formal["elapsed_sim_s"])
         self.assertGreaterEqual(summary["calibration_wall_s"], 0.)
-        with self.assertRaisesRegex(ValueError, "already been attempted"):
+        self.assertEqual(summary["first_test_success"], formal["run"])
+        detail = self.experiment.summary(detail=True)
+        self.assertEqual([row["layout_id"] for row in detail["test_results"]], ["formal_a"])
+        self.assertEqual([row["layout_id"] for row in detail["development_results"]], ["practice"])
+        frozen = json.loads((self.experiment.directory / "freeze.json").read_text(encoding="utf-8"))
+        self.assertGreater(frozen["frozen_epoch"], 0.)
+        with self.assertRaisesRegex(ValueError, "already has a scored attempt"):
+            self.run_episode("test", "formal_a")
+
+    def test_evidence_hash_failure_does_not_create_a_first_success(self):
+        from unittest.mock import patch
+        import robot_base.experiment as module
+
+        original = module.sha256
+
+        def flaky(path):
+            if str(path).endswith(".ppm"):
+                raise OSError("cannot hash evidence")
+            return original(path)
+
+        with patch.object(module, "sha256", side_effect=flaky):
+            with self.assertRaisesRegex(RuntimeError, "cannot hash evidence"):
+                self.run_episode("development", "practice")
+        episode = self.experiment.episodes()[-1]
+        self.assertEqual(episode["status"], "infrastructure_error")
+        self.assertEqual(episode["failure_category"], "evidence_archive")
+        self.assertNotIn("score", episode)
+        self.assertIsNone(self.experiment.summary()["first_success"])
+        self.assertFalse((self.experiment.directory / "freeze.json").exists())
+
+    def test_event_hash_failure_is_recorded_instead_of_running(self):
+        from unittest.mock import patch
+        import robot_base.experiment as module
+
+        original = module.sha256
+
+        def flaky(path):
+            if str(path).endswith("events.jsonl"):
+                raise OSError("cannot hash event log")
+            return original(path)
+
+        with patch.object(module, "sha256", side_effect=flaky):
+            with self.assertRaisesRegex(RuntimeError, "cannot hash event log"):
+                self.run_episode("development", "practice")
+        episode = self.experiment.episodes()[-1]
+        self.assertEqual(episode["status"], "infrastructure_error")
+        self.assertEqual(episode["failure_category"], "evidence_archive")
+        self.assertNotEqual(episode["status"], "running")
+        self.assertNotIn("events_sha256", episode)
+        self.assertNotIn("score", episode)
+
+    def test_missing_event_log_is_unscored_and_can_be_retried(self):
+        self.run_episode("development", "practice")
+        original_review = self.review
+
+        def remove_log(observe):
+            review = original_review(observe)
+            Path(review.evidence[0]).with_name("events.jsonl").unlink()
+            return review
+
+        self.review = remove_log
+        with self.assertRaisesRegex(RuntimeError, "events.jsonl"):
+            self.run_episode("test", "formal_a")
+        self.assertEqual(self.experiment.summary()["scored_tests"], 0)
+        attempt = next(row for row in self.experiment.episodes() if row["layout_id"] == "formal_a")
+        self.assertEqual(attempt["failure_category"], "evidence_archive")
+        self.review = original_review
+        self.assertTrue(self.run_episode("test", "formal_a")["score"]["success_within_original_deadline"])
+
+    def test_policy_config_is_part_of_the_frozen_identity(self):
+        from robot_base.experiment import _policy_identity
+
+        def policy(session):
+            pass
+
+        self.assertNotEqual(_policy_identity(policy, {"seed": 1}),
+                            _policy_identity(policy, {"seed": 2}))
+
+    def test_regrasps_use_fresh_observations_in_one_episode(self):
+        def policy(session):
+            for attempt in range(3):
+                observation = session.observe(["inspection"])
+                commands = [Action("open_gripper", {})] if attempt else []
+                commands.append(Action("close_gripper", {}))
+                for result in session.execute_plan(commands, measurement_id=observation["measurement_id"]):
+                    self.assertTrue(result["success"])
+                with self.assertRaisesRegex(ValueError, "measurement_id"):
+                    session.execute(Action("close_gripper", {}), measurement_id=observation["measurement_id"])
+
+        development = self.run_episode("development", "practice", policy=policy)
+        self.assertEqual(development["grasp_attempts"], 3)
+        result = self.run_episode("test", "formal_a", policy=policy)
+        self.assertTrue(result["score"]["success_within_original_deadline"])
+        self.assertEqual(result["grasp_attempts"], 3)
+        self.assertEqual(self.experiment.summary()["scored_tests"], 1)
+
+    def test_frozen_policy_can_choose_different_online_parameters(self):
+        distance = .01
+
+        def policy(session):
+            observation = session.observe()
+            self.last_action = session.execute(Action("move_relative", {
+                "delta_world_m": [distance, 0., 0.], "motion_context": "empty",
+            }), measurement_id=observation["measurement_id"])
+
+        policy.effective_config = lambda: {"distance": distance}
+        self.run_episode("development", "practice", policy=policy)
+        distance = .02
+        result = self.run_episode("test", "formal_a", policy=policy)
+        self.assertTrue(result["score"]["success_within_original_deadline"])
+        self.assertEqual(self.last_action["requested"]["delta_world_m"], [.02, 0., 0.])
+
+    def test_legacy_error_with_success_score_is_failed_in_summary_and_detail(self):
+        self.run_episode("development", "practice")
+        run = "episodes/test/formal_a/attempt_000"
+        path = self.experiment.directory / run / "episode.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({
+            "run": run, "phase": "test", "layout_id": "formal_a",
+            "status": "execution_error", "evaluation_started": True,
+            "started_epoch": 1., "evaluation_started_epoch": 1., "finished_epoch": 2.,
+            "score": {"success_within_original_deadline": True},
+        }), encoding="utf-8")
+        summary = self.experiment.summary(detail=True)
+        self.assertEqual(summary["successes"], 0)
+        row = next(item for item in summary["test_results"] if item["run"] == run)
+        self.assertFalse(row["success"])
+
+    def test_formal_episode_rejects_non_boolean_evaluator(self):
+        self.run_episode("development", "practice")
+        self.platform.evaluate = lambda: {"passed": "false", "reason": "not a bool"}
+        with self.assertRaisesRegex(ValueError, "boolean 'passed'"):
+            self.run_episode("test", "formal_a")
+        attempt = self.experiment.episodes()[-1]
+        self.assertEqual(attempt["status"], "execution_error")
+        self.assertNotIn("score", attempt)
+
+    def test_startup_failure_is_unscored_and_retryable(self):
+        self.run_episode("development", "practice")
+        original = self.platform.reset
+
+        def fail_reset(*args, **kwargs):
+            raise RuntimeError("startup boom")
+
+        self.platform.reset = fail_reset
+        with self.assertRaisesRegex(RuntimeError, "startup boom"):
+            self.run_episode("test", "formal_a")
+        attempt = self.experiment.episodes()[-1]
+        self.assertEqual(attempt["failure_category"], "infrastructure_before_start")
+        self.assertFalse(attempt["evaluation_started"])
+        summary = self.experiment.summary()
+        self.assertEqual((summary["scored_tests"], summary["infrastructure_failures_before_start"]), (0, 1))
+        self.platform.reset = original
+        result = self.run_episode("test", "formal_a")
+        self.assertTrue(result["score"]["success_within_original_deadline"])
+
+    def test_test_ready_requires_a_success_record(self):
+        self.assertIsNone(self.experiment.success_record())
+        with self.assertRaisesRegex(ValueError, "No verifiable development success"):
+            self.experiment.test_ready()
+        self.run_episode("development", "practice")
+        record = self.experiment.test_ready()
+        self.assertTrue(record["run"].endswith("attempt_000"))
+
+    def test_development_is_blocked_after_freeze(self):
+        self.run_episode("development", "practice")
+        with self.assertRaisesRegex(ValueError, "frozen"):
+            self.run_episode("development", "practice")
+
+    def seed_unscored(self, layout, index, category="interrupted"):
+        run = f"episodes/test/{layout}/attempt_{index:03d}"
+        path = self.experiment.directory / run / "episode.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({
+            "run": run, "phase": "test", "layout_id": layout, "status": "execution_error",
+            "evaluation_started": True, "started_epoch": 1., "evaluation_started_epoch": 1.,
+            "finished_epoch": 2., "failure_category": category, "reason": "operator confirmed",
+            "score": {"success_within_original_deadline": False},
+        }), encoding="utf-8")
+
+    def test_test_requires_the_success_episode(self):
+        self.run_episode("development", "practice")
+        (self.experiment.directory / "episodes/development/practice/attempt_000/episode.json").unlink()
+        with self.assertRaisesRegex(ValueError, "No verifiable development success"):
+            self.run_episode("test", "formal_a")
+
+    def test_test_rejects_changed_success_image_before_reset(self):
+        development = self.run_episode("development", "practice")
+        image = self.experiment.directory / development["run"] / development["visual_review"]["evidence"][0]
+        image.write_bytes(b"changed")
+        self.platform.reset = lambda *_: self.fail("The platform must not reset before verifying success evidence")
+        with self.assertRaisesRegex(ValueError, "No verifiable development success"):
+            self.run_episode("test", "formal_a")
+
+    def test_interrupted_attempt_can_be_rerun_without_counting(self):
+        self.run_episode("development", "practice")
+        self.seed_unscored("formal_a", 0)
+        result = self.run_episode("test", "formal_a")
+        self.assertTrue(result["score"]["success_within_original_deadline"])
+        summary = self.experiment.summary()
+        self.assertEqual((summary["scored_tests"], summary["interrupted_tests"]), (1, 1))
+        self.assertEqual(summary["incomplete_tests"], 1)
+        self.assertEqual(summary["success_rate"], 1.)
+
+    def test_default_unscored_retry_limit_is_ten(self):
+        definition = json.loads((self.experiment.directory / "experiment.json").read_text(encoding="utf-8"))
+        self.assertEqual(definition["spec"]["max_unscored_retries"], 10)
+
+    def test_unscored_retry_limit_is_enforced(self):
+        self.run_episode("development", "practice")
+        for index in range(11):
+            self.seed_unscored("formal_a", index)
+        with self.assertRaisesRegex(ValueError, "unscored retries"):
+            self.run_episode("test", "formal_a")
+
+    def test_freeze_without_recorded_success_is_rejected(self):
+        (self.experiment.directory / "freeze.json").write_text(
+            json.dumps({"definition_sha256": "0", "sources": {}}), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "development success"):
             self.run_episode("test", "formal_a")
 
     def test_declared_infrastructure_retry_and_frozen_tamper(self):
@@ -423,7 +605,6 @@ class ExperimentTests(unittest.TestCase):
                 self.assertLessEqual(result["elapsed_sim_s"], .5 + 1e-9)
 
         record = self.run_episode("development", "practice", policy=long_action)
-        self.assertFalse(record["score"]["success_within_development_budget"])
         self.assertIsNone(self.experiment.summary()["first_success"])
         self.assertFalse((self.root / "run/freeze.json").exists())
         self.assertFalse(record["score"]["success_within_original_deadline"])
@@ -433,6 +614,12 @@ class ExperimentTests(unittest.TestCase):
     def test_platform_deadline_mismatch_stops_before_reset(self):
         self.platform.task_deadline_s = lambda _: .75
         with self.assertRaisesRegex(ValueError, "Original deadline for practice"):
+            self.run_episode("development", "practice")
+        self.assertEqual(self.platform.layout_ids, [])
+
+    def test_missing_platform_deadline_stops_before_reset(self):
+        self.platform.task_deadline_s = None
+        with self.assertRaisesRegex(ValueError, "task_deadline_s"):
             self.run_episode("development", "practice")
         self.assertEqual(self.platform.layout_ids, [])
 
@@ -489,7 +676,7 @@ class ExperimentTests(unittest.TestCase):
         first = self.run_episode("development", "practice")
         first_action = self.last_action
         second = Experiment.create(self.root / "run2", self.root,
-                                   ExperimentSpec(("practice",), ("formal_a",), .5, .5, "goal_verified",
+                                   ExperimentSpec(("practice",), ("formal_a",), .5, "goal_verified",
                                                   {"model": "test-model"}, require_gripper=True),
                                    source_files=[self.source], qualification=other_qualification)
         self.experiment = second
