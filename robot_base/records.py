@@ -6,7 +6,7 @@ from .evaluation import score_episode
 from .io import sha256
 
 
-RECORD_SCHEMA_VERSION = 2
+RECORD_SCHEMA_VERSION = 3
 
 
 def has_first_success(freeze):
@@ -46,14 +46,14 @@ def _read_json(path, root):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _actions_passed(directory, expected_sha256=None):
+def _actions_passed(directory, expected_sha256):
     try:
         path = (directory / "events.jsonl").resolve(strict=True)
     except OSError as exc:
         raise RecordError("events.jsonl is missing") from exc
     if not path.is_relative_to(directory) or not path.is_file():
         raise RecordError("events.jsonl is missing")
-    if expected_sha256 is not None and sha256(path) != expected_sha256:
+    if sha256(path) != expected_sha256:
         raise RecordError("events.jsonl does not match the archived hash")
     with path.open(encoding="utf-8") as stream:
         for line in stream:
@@ -73,6 +73,8 @@ def _visual_evidence_matches(directory, evidence, hashes):
     for name in evidence:
         if not isinstance(name, str) or not name:
             raise RecordError("visual evidence contains a non-path entry")
+        if Path(name).is_absolute():
+            raise RecordError(f"visual evidence must be relative to the attempt directory: {name}")
         try:
             path = (directory / name).resolve(strict=True)
         except OSError as exc:
@@ -109,6 +111,8 @@ def _record(directory):
     episode = _read_json(episode_file, episode_directory)
     if not isinstance(episode, dict):
         raise RecordError("episode.json is not an object")
+    if episode.get("schema_version") != RECORD_SCHEMA_VERSION:
+        raise RecordError(f"expected episode schema version {RECORD_SCHEMA_VERSION}; create a new experiment")
     if (episode.get("run") != run or episode.get("phase") != "development"
             or episode.get("status") != "completed"
             or episode.get("layout_id") != location.parts[2]
@@ -133,19 +137,17 @@ def _record(directory):
         raise RecordError("the archived evaluator, review or score is not an object")
     if evaluator.get("passed") is not True:
         raise RecordError("the archived evaluator did not pass")
-    if (episode.get("schema_version", 1) >= RECORD_SCHEMA_VERSION
-            and not episode.get("events_sha256")):
-        raise RecordError("v2 record is missing events_sha256")
-    _actions_passed(episode_directory, episode.get("events_sha256"))
+    if not episode.get("events_sha256"):
+        raise RecordError("the episode is missing events_sha256")
+    _actions_passed(episode_directory, episode["events_sha256"])
     elapsed = episode["elapsed_sim_s"]
     deadline = spec["original_deadline_s"]
-    development_budget = spec["development_budget_s"]
-    if any(type(value) not in (int, float) for value in (elapsed, deadline, development_budget)):
+    if any(type(value) not in (int, float) for value in (elapsed, deadline)):
         raise RecordError("the archived elapsed time or deadline is not numeric")
     try:
         recalculated = score_episode(
             evaluator_passed=True, action_error=False, elapsed_sim_s=elapsed,
-            original_deadline_s=deadline, development_budget_s=development_budget,
+            original_deadline_s=deadline,
             visual_verdict=review["verdict"], required_verdict=spec["required_verdict"],
             visual_evidence=review["evidence"], review_source=review["source"],
         )
@@ -153,12 +155,8 @@ def _record(directory):
         raise RecordError(f"the archived score cannot be recomputed: {exc}") from exc
     if not recalculated["success_within_original_deadline"]:
         raise RecordError("the recomputed score is not a success within the original deadline")
-    keys = set(recalculated)
-    if episode.get("schema_version", 1) < RECORD_SCHEMA_VERSION:
-        keys.discard("success_within_development_budget")
-    for key in keys:
+    for key, expected in recalculated.items():
         recorded = score.get(key)
-        expected = recalculated[key]
         if recorded != expected or (isinstance(expected, bool) and recorded is not expected):
             raise RecordError(f"the archived score is inconsistent with the evidence: {key}")
     _visual_evidence_matches(episode_directory, review["evidence"],

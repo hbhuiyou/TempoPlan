@@ -29,18 +29,14 @@ class RobotSession:
     def __init__(
         self, arm: ContinuousController, observer: ObservationAdapter, *,
         force: ForceAdapter | None = None, contacts: ContactAdapter | None = None,
-        require_observation=True, max_grasp_attempts=2, allow_gripper=True,
+        require_observation=True, allow_gripper=True,
         deadline_sim_s=None, record=None,
     ):
-        if (max_grasp_attempts is not None and
-                (type(max_grasp_attempts) is not int or max_grasp_attempts < 1)):
-            raise ValueError("Grasp attempt limit must be a positive integer")
         self._arm = copy(arm)
         self._observer = observer
         self._force = force
         self._contacts = contacts
         self._require_observation = require_observation
-        self._max_grasp_attempts = max_grasp_attempts
         self._record = record
         self._deadline_sim_s = deadline_sim_s
         if deadline_sim_s is not None:
@@ -48,7 +44,7 @@ class RobotSession:
                 raise ValueError("Invalid simulation deadline")
             self._arm._before_step = self._check_step
         self._measurement = None
-        self._closed_count = 0
+        self._grasp_attempts = 0
         self.action_failed = False
         self._closed = False
         self._actions = {name: getattr(self._arm, name) for name in arm.capabilities()["actions"]
@@ -66,8 +62,12 @@ class RobotSession:
             "camera_views": list(self._observer.camera_views),
             "contact_sensing": self._contacts is not None,
             "require_observation": self._require_observation,
-            "max_grasp_attempts": self._max_grasp_attempts,
         }
+
+    @property
+    def grasp_attempts(self):
+        """Number of close commands sent to the controller in this episode."""
+        return self._grasp_attempts
 
     def close(self):
         """Expire action access when the owning episode has ended."""
@@ -151,33 +151,25 @@ class RobotSession:
         commands = []
         for action in actions:
             parameters = deepcopy(action.parameters)
-            command_signature = signature(self._actions[action.name])
-            command_signature.bind(**parameters)
-            gripper_budget = (action.name in {"open_gripper", "close_gripper"}
-                              and "remaining_sim_s" in command_signature.parameters)
-            commands.append((Action(action.name, parameters), gripper_budget))
+            signature(self._actions[action.name]).bind(**parameters)
+            commands.append(Action(action.name, parameters))
         closing = sum(action.name == "close_gripper" for action in actions)
         if closing > 1:
             raise ValueError("Review a new observation before issuing another grasp attempt")
-        if self._max_grasp_attempts is not None and self._closed_count + closing > self._max_grasp_attempts:
-            raise ValueError("Grasp attempt limit reached")
-        if self._require_observation or (closing and self._closed_count) or measurement_id is not None:
+        if self._require_observation or (closing and self.grasp_attempts) or measurement_id is not None:
             if not self._measurement or (measurement_id, self._time()) != self._measurement:
                 raise ValueError("A current, unused measurement_id is required")
         self._measurement = None
 
         results = []
-        for command, gripper_budget in commands:
-            if command.name == "close_gripper":
-                self._closed_count += 1
-            report = self._execute(command, measurement_id, gripper_budget=gripper_budget)
+        for command in commands:
+            report = self._execute(command, measurement_id)
             results.append(report)
             if not report["success"]:
-                self.action_failed = True
                 break
         return results
 
-    def _execute(self, action, measurement_id, *, gripper_budget):
+    def _execute(self, action, measurement_id):
         started = start_pose = None
         details = {}
         status, reason = "completed", None
@@ -191,8 +183,10 @@ class RobotSession:
             else:
                 parameters = deepcopy(action.parameters)
                 method = self._actions[action.name]
-                if gripper_budget and self._deadline_sim_s is not None:
+                if action.name in {"open_gripper", "close_gripper"} and self._deadline_sim_s is not None:
                     parameters["remaining_sim_s"] = self._deadline_sim_s - started
+                if action.name == "close_gripper":
+                    self._grasp_attempts += 1
                 details = method(**parameters)
                 if details.get("settled") is False:
                     status, reason = "unsettled", details["settling_stop_reason"]

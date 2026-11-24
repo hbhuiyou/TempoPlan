@@ -15,7 +15,7 @@ from robot_base.geometry import rotation
 from robot_base.perception import point_from_pixel
 from robot_base.qualification import calibrate, verify_qualification
 from robot_base.session import Action, RobotSession
-from robot_base.testing import DeadlineSimulatedPlatform, SimulatedPlatform, check_adapter_contract
+from robot_base.testing import SimulatedPlatform, check_adapter_contract
 
 
 TOOL = {"position_m": [0., 0., .1], "quaternion_wxyz": [1., 0., 0., 0.]}
@@ -123,7 +123,7 @@ class SessionTests(unittest.TestCase):
 
             def set_gripper(self, *, closed, remaining_sim_s=None):
                 self.seen = remaining_sim_s
-                super().set_gripper(closed=closed)
+                super().set_gripper(closed=closed, remaining_sim_s=remaining_sim_s)
 
         platform = Budgeted()
         arm = ContinuousController(platform, TOOL, gripper=platform)
@@ -163,8 +163,8 @@ class SecondArm(SimulatedPlatform):
         super().step(command)
         self.scene.ticks += 1
 
-    def set_gripper(self, *, closed):
-        super().set_gripper(closed=closed)
+    def set_gripper(self, *, closed, remaining_sim_s=None):
+        super().set_gripper(closed=closed, remaining_sim_s=remaining_sim_s)
         self.scene.ticks += 1
 
 
@@ -179,7 +179,7 @@ class DualArmTests(unittest.TestCase):
         self.events = []
         self.session = DualRobotSession(
             self.arms, self.scene, allow_gripper={"fixture": True, "assembly": True},
-            max_grasp_attempts=1, deadline_sim_s=.03, record=self.events.append,
+            deadline_sim_s=.03, record=self.events.append,
         )
 
     def test_both_arms_share_measurement_time_and_failure(self):
@@ -202,15 +202,16 @@ class DualArmTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "cannot execute"):
             self.session.execute(action, arm="assembly", measurement_id=self.session.observe()["measurement_id"])
 
-    def test_grasp_attempts_are_counted_per_arm(self):
+    def test_both_arms_count_grasps_against_the_shared_deadline(self):
         action = Action("close_gripper", {})
-        for arm in self.arms:
+        for arm in ("fixture", "assembly", "fixture"):
             report = self.session.execute(action, arm=arm,
-                                          measurement_id=self.session.observe()["measurement_id"])
+                                          measurement_id=self.session.observe(["inspection"])["measurement_id"])
             self.assertTrue(report["success"])
-        with self.assertRaisesRegex(ValueError, "Grasp attempt limit"):
-            self.session.execute(action, arm="fixture",
-                                 measurement_id=self.session.observe()["measurement_id"])
+        report = self.session.execute(action, arm="assembly",
+                                      measurement_id=self.session.observe(["inspection"])["measurement_id"])
+        self.assertEqual(report["status"], "time_limit")
+        self.assertEqual(self.session.grasp_attempts, 3)
 
     def test_axial_step_uses_current_tcp_and_world_axis(self):
         action = axial_step(self.session.observe(), arm="assembly", axis_world=[0, 0, 2],
@@ -236,7 +237,7 @@ class DualArmTests(unittest.TestCase):
 
 class TestingContractTests(unittest.TestCase):
     def test_deadline_simulated_platform_satisfies_the_adapter_contract(self):
-        platform = DeadlineSimulatedPlatform(deadline_s=.75)
+        platform = SimulatedPlatform(deadline_s=.75)
         with tempfile.TemporaryDirectory() as directory:
             check_adapter_contract(self, platform, layout_id="practice",
                                    directory=Path(directory), views=("inspection",))
@@ -260,7 +261,7 @@ class ExperimentTests(unittest.TestCase):
             speed_m_s=.1, angular_speed_rad_s=.5, position_tolerance_m=.005,
             orientation_tolerance_rad=.02, gripper=True,
         )
-        spec = ExperimentSpec(("practice",), ("formal_a", "formal_b"), .5, .5, "goal_verified",
+        spec = ExperimentSpec(("practice",), ("formal_a", "formal_b"), .5, "goal_verified",
                               {"model": "test-model", "policy": "frozen"},
                               policy_config={"seed": 1}, require_gripper=True)
         self.experiment = Experiment.create(self.root / "run", self.root, spec,
@@ -308,7 +309,7 @@ class ExperimentTests(unittest.TestCase):
             peer.reset_state()
 
         self.platform.reset = reset_both
-        spec = ExperimentSpec(("dev",), ("formal",), .5, .5, "goal_verified",
+        spec = ExperimentSpec(("dev",), ("formal",), .5, "goal_verified",
                               {"model": "test-model"}, require_gripper=True)
         qualifications = {"fixture": self.qualification, "assembly": peer_certificate}
         experiment = Experiment.create(
@@ -346,7 +347,7 @@ class ExperimentTests(unittest.TestCase):
             self.run_episode("development", "practice")
         self.experiment.resume_development()
         development = self.run_episode("development", "practice")
-        self.assertTrue(development["score"]["success_within_development_budget"])
+        self.assertTrue(development["score"]["success_within_original_deadline"])
         self.assertEqual((self.root / "run/source_snapshot/frozen_policy.py").read_bytes(),
                          self.source.read_bytes())
         with self.assertRaisesRegex(RuntimeError, "ended"):
@@ -441,24 +442,23 @@ class ExperimentTests(unittest.TestCase):
         self.assertNotEqual(_policy_identity(policy, {"seed": 1}),
                             _policy_identity(policy, {"seed": 2}))
 
-    def test_experiment_spec_keeps_positional_order_and_maps_legacy_retry(self):
-        spec = ExperimentSpec(("dev",), ("test",), 1., 1., "ok", {"model": "test"}, 3)
-        self.assertEqual(spec.max_grasp_attempts, 3)
-        payload = spec.to_definition()
-        self.assertNotIn("max_infrastructure_retries", payload)
-        legacy = {**payload, "max_infrastructure_retries": 2}
-        legacy.pop("max_unscored_retries", None)
-        with self.assertWarns(DeprecationWarning):
-            mapped = ExperimentSpec.from_definition(legacy)
-        self.assertEqual(mapped.max_unscored_retries, 2)
-        with self.assertWarns(DeprecationWarning):
-            zero = ExperimentSpec.from_definition({**legacy, "max_infrastructure_retries": 0})
-        self.assertEqual(zero.max_unscored_retries, 0)
-        direct = ExperimentSpec(("dev",), ("test",), 1., 1., "ok", {"model": "test"},
-                                max_infrastructure_retries=1)
-        self.assertEqual(direct.to_definition()["max_unscored_retries"], 1)
-        ignored = ExperimentSpec.from_definition({**legacy, "max_unscored_retries": 7})
-        self.assertEqual(ignored.max_unscored_retries, 7)
+    def test_regrasps_use_fresh_observations_in_one_episode(self):
+        def policy(session):
+            for attempt in range(3):
+                observation = session.observe(["inspection"])
+                commands = [Action("open_gripper", {})] if attempt else []
+                commands.append(Action("close_gripper", {}))
+                for result in session.execute_plan(commands, measurement_id=observation["measurement_id"]):
+                    self.assertTrue(result["success"])
+                with self.assertRaisesRegex(ValueError, "measurement_id"):
+                    session.execute(Action("close_gripper", {}), measurement_id=observation["measurement_id"])
+
+        development = self.run_episode("development", "practice", policy=policy)
+        self.assertEqual(development["grasp_attempts"], 3)
+        result = self.run_episode("test", "formal_a", policy=policy)
+        self.assertTrue(result["score"]["success_within_original_deadline"])
+        self.assertEqual(result["grasp_attempts"], 3)
+        self.assertEqual(self.experiment.summary()["scored_tests"], 1)
 
     def test_frozen_policy_can_choose_different_online_parameters(self):
         distance = .01
@@ -605,7 +605,6 @@ class ExperimentTests(unittest.TestCase):
                 self.assertLessEqual(result["elapsed_sim_s"], .5 + 1e-9)
 
         record = self.run_episode("development", "practice", policy=long_action)
-        self.assertFalse(record["score"]["success_within_development_budget"])
         self.assertIsNone(self.experiment.summary()["first_success"])
         self.assertFalse((self.root / "run/freeze.json").exists())
         self.assertFalse(record["score"]["success_within_original_deadline"])
@@ -615,6 +614,12 @@ class ExperimentTests(unittest.TestCase):
     def test_platform_deadline_mismatch_stops_before_reset(self):
         self.platform.task_deadline_s = lambda _: .75
         with self.assertRaisesRegex(ValueError, "Original deadline for practice"):
+            self.run_episode("development", "practice")
+        self.assertEqual(self.platform.layout_ids, [])
+
+    def test_missing_platform_deadline_stops_before_reset(self):
+        self.platform.task_deadline_s = None
+        with self.assertRaisesRegex(ValueError, "task_deadline_s"):
             self.run_episode("development", "practice")
         self.assertEqual(self.platform.layout_ids, [])
 
@@ -671,7 +676,7 @@ class ExperimentTests(unittest.TestCase):
         first = self.run_episode("development", "practice")
         first_action = self.last_action
         second = Experiment.create(self.root / "run2", self.root,
-                                   ExperimentSpec(("practice",), ("formal_a",), .5, .5, "goal_verified",
+                                   ExperimentSpec(("practice",), ("formal_a",), .5, "goal_verified",
                                                   {"model": "test-model"}, require_gripper=True),
                                    source_files=[self.source], qualification=other_qualification)
         self.experiment = second

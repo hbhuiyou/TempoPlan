@@ -6,7 +6,7 @@
 
 - 两臂各有一个 `ContinuousController`。例如用 `fixture` 表示固定臂、用 `assembly` 表示装配臂，场景、RGB-D 观测、时钟和评估器由两臂共用。一臂执行时，平台保持另一臂的位姿和夹持并检查臂间干涉。
 - 在检查过的空载布置里分别运行 `calibrate()`，使用各臂的工具变换、驱动身份和探针设置。把两份 `qualification.json` 及配套探针记录保存到各自的目录。
-- 用 `Experiment.create(..., qualification=qualifications)` 创建实验。资格路径、`Experiment.run(..., arm=controllers, identity=identities)` 中的控制器和身份使用相同臂名。需要夹持的任务声明 `require_gripper=True`。两个阶段都从平台任务配置读取同一个 `original_deadline_s`，并把兼容字段 `development_budget_s` 设为同值。
+- 用 `Experiment.create(..., qualification=qualifications)` 创建实验。资格路径、`Experiment.run(..., arm=controllers, identity=identities)` 中的控制器和身份使用相同臂名。需要夹持的任务声明 `require_gripper=True`。两个阶段和两只机械臂共用平台原任务时限 `original_deadline_s`。
 
 ## 在每轮观测中决定动作
 

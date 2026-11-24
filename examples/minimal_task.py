@@ -124,9 +124,9 @@ def open_experiment(directory, platform, *, interactive, agent_timeout_s, create
     run = directory / "run"
     if run.exists() or not create:
         return Experiment(run, ROOT)
-    deadline = check_task_deadline(platform, "practice", required=True)
+    deadline = check_task_deadline(platform, "practice")
     spec = ExperimentSpec(
-        ("practice",), ("test_near", "test_far"), deadline, deadline, GOAL_VERDICT,
+        ("practice",), ("test_near", "test_far"), deadline, GOAL_VERDICT,
         {"task": "reach the marker", "model": "external agent" if interactive else "demo fixture",
          "agent_timeout_s": agent_timeout_s if interactive else None},
         test_review_source="self_reviewed" if interactive else "independent",

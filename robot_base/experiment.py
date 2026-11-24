@@ -13,7 +13,6 @@ import re
 import shutil
 from tempfile import TemporaryDirectory
 import time
-import warnings
 
 from . import records
 from .adapter import EpisodeAdapter, InfrastructureError
@@ -30,50 +29,23 @@ class ExperimentSpec:
     development_layouts: tuple[str, ...]
     test_layouts: tuple[str, ...]
     original_deadline_s: float
-    development_budget_s: float  # Compatibility field; must equal original_deadline_s.
     required_verdict: str
     condition: dict
-    max_grasp_attempts: int = 2
-    max_infrastructure_retries: int | None = None  # Legacy input.
-    max_unscored_retries: int | None = None
+    max_unscored_retries: int = 10
     require_gripper: bool = False
     test_review_source: str = "independent"
     policy_config: dict | None = field(default=None, kw_only=True)
 
-    @classmethod
-    def from_definition(cls, payload):
-        """Build a spec from experiment.json, mapping the legacy retry field once."""
-        data = dict(payload)
-        legacy = data.pop("max_infrastructure_retries", None)
-        if legacy is not None and "max_unscored_retries" not in data:
-            warnings.warn("max_infrastructure_retries is legacy; use max_unscored_retries",
-                          DeprecationWarning, stacklevel=2)
-            data["max_unscored_retries"] = legacy
-        return cls(**data)
-
-    def to_definition(self):
-        """Serialize the spec without deprecated fields."""
-        data = asdict(self)
-        data.pop("max_infrastructure_retries", None)
-        return data
-
     def __post_init__(self):
-        if self.max_unscored_retries is None:
-            legacy = self.max_infrastructure_retries
-            object.__setattr__(self, "max_unscored_retries", 10 if legacy is None else legacy)
         layouts = (*self.development_layouts, *self.test_layouts)
         if (not self.development_layouts or not self.test_layouts or
                 len(layouts) != len(set(layouts)) or
                 any(not re.fullmatch(r"[A-Za-z0-9_-]+", name) for name in layouts)):
             raise ValueError("Declare distinct, nonempty development and test layout IDs")
-        if any(not math.isfinite(value) or value <= 0
-               for value in (self.original_deadline_s, self.development_budget_s)):
-            raise ValueError("Declare positive simulation time budgets")
-        if not math.isclose(self.development_budget_s, self.original_deadline_s, rel_tol=0, abs_tol=1e-9):
-            raise ValueError("Development budget must equal the platform original deadline; start a new experiment for legacy expanded-budget records")
-        if (type(self.max_grasp_attempts) is not int or self.max_grasp_attempts < 1 or
-                type(self.max_unscored_retries) is not int or self.max_unscored_retries < 0):
-            raise ValueError("Declare valid grasp and unscored retry counts")
+        if not math.isfinite(self.original_deadline_s) or self.original_deadline_s <= 0:
+            raise ValueError("Declare a positive original task deadline")
+        if type(self.max_unscored_retries) is not int or self.max_unscored_retries < 0:
+            raise ValueError("Declare a nonnegative unscored retry count")
         if not self.required_verdict.strip() or not self.condition:
             raise ValueError("Declare the required visual verdict and experiment conditions")
         if self.policy_config is not None:
@@ -167,11 +139,12 @@ class Experiment:
                              for path in certificates]
         calibration_wall_s = (sum(calibration_times) if all(value is not None for value in calibration_times)
                               else None)
-        json.dumps(spec.to_definition(), allow_nan=False)
+        spec_data = asdict(spec)
+        json.dumps(spec_data, allow_nan=False)
         directory.mkdir(parents=True, exist_ok=False)
         instance = cls(directory, root)
         write_json(directory / "experiment.json", {
-            "spec": spec.to_definition(), "source_files": files,
+            "spec": spec_data, "source_files": files,
             "qualification": qualification,
             "calibration_wall_s": calibration_wall_s,
             "development_started_epoch": time.time(),
@@ -332,7 +305,7 @@ class Experiment:
             definition_bytes = definition_file.read_bytes()
             definition = json.loads(definition_bytes.decode("utf-8"))
             definition_digest = hashlib.sha256(definition_bytes).hexdigest()
-            spec = ExperimentSpec.from_definition(definition["spec"])
+            spec = ExperimentSpec(**definition["spec"])
             policy_identity = _policy_identity(policy, spec.policy_config)
             if phase == "development":
                 current_sources = self._sources(definition)
@@ -424,7 +397,7 @@ class Experiment:
 
                 options = dict(
                     record=record, allow_gripper=allow_gripper,
-                    max_grasp_attempts=spec.max_grasp_attempts, deadline_sim_s=initial_sim_s + budget,
+                    deadline_sim_s=initial_sim_s + budget,
                 )
                 if dual:
                     session = DualRobotSession(arm, platform, **options)
@@ -456,8 +429,8 @@ class Experiment:
                 score = score_episode(
                     evaluator_passed=native["passed"], action_error=session.action_failed,
                     elapsed_sim_s=elapsed, original_deadline_s=spec.original_deadline_s,
-                    development_budget_s=spec.development_budget_s, visual_verdict=visual.verdict,
-                    required_verdict=spec.required_verdict, visual_evidence=evidence, review_source=visual.source,
+                    visual_verdict=visual.verdict, required_verdict=spec.required_verdict,
+                    visual_evidence=evidence, review_source=visual.source,
                 )
                 episode.update(score=score, status="completed", evaluator=native,
                                visual_review={**asdict(visual), "evidence": evidence},
@@ -486,6 +459,7 @@ class Experiment:
                 failure = exc
             finally:
                 if session is not None:
+                    episode["grasp_attempts"] = session.grasp_attempts
                     session.close()
                 episode.update(finished_epoch=time.time(), wall_s=time.monotonic() - started)
                 write_json(episode_path, episode)

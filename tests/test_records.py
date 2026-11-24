@@ -33,13 +33,14 @@ class SuccessRecordTests(unittest.TestCase):
         definition = self.root / "experiment.json"
         write(definition, {"spec": {
             "development_layouts": ["dev"], "required_verdict": "verified",
-            "original_deadline_s": 1.0, "development_budget_s": 1.0,
+            "original_deadline_s": 1.0,
         }})
         condition = {"definition_sha256": sha256(definition),
                      "policy": {"name": "policy"}, "sources": {"policy.py": "policy-digest"}}
         write(self.root / "freeze.json", {"first_success": self.run, **condition})
         self.episode = {
             "run": self.run, "phase": "development", "status": "completed",
+            "schema_version": RECORD_SCHEMA_VERSION, "events_sha256": sha256(self.events),
             "layout_id": "dev", "evaluation_started": True, "elapsed_sim_s": 0.75,
             "definition_sha256": condition["definition_sha256"], "policy": condition["policy"],
             "source_hashes": condition["sources"],
@@ -75,19 +76,16 @@ class SuccessRecordTests(unittest.TestCase):
             require_success(self.root)
 
     def test_events_hash_detects_truncation(self):
-        self.episode["events_sha256"] = sha256(self.events)
         write(self.episode_path, self.episode)
         self.assertIsNotNone(success_record(self.root))
         self.events.write_text("", encoding="utf-8")
         self.assertIsNone(success_record(self.root))
 
-    def test_v2_record_requires_events_hash(self):
-        episode = {**self.episode, "schema_version": RECORD_SCHEMA_VERSION}
-        write(self.episode_path, episode)
+    def test_success_record_requires_current_schema_and_events_hash(self):
+        write(self.episode_path, {**self.episode, "schema_version": RECORD_SCHEMA_VERSION - 1})
         self.assertIsNone(success_record(self.root))
-        episode["events_sha256"] = sha256(self.events)
-        write(self.episode_path, episode)
-        self.assertIsNotNone(success_record(self.root))
+        write(self.episode_path, {**self.episode, "events_sha256": None})
+        self.assertIsNone(success_record(self.root))
 
     def test_claimed_success_is_checked_against_underlying_results(self):
         for changes in (
@@ -107,12 +105,12 @@ class SuccessRecordTests(unittest.TestCase):
             json.dumps({"event": "action", "status": "motion_limit", "success": False}) + "\n",
             encoding="utf-8",
         )
+        write(self.episode_path, {**self.episode, "events_sha256": sha256(self.events)})
         self.assertIsNone(success_record(self.root))
         self.events.unlink()
         self.assertIsNone(success_record(self.root))
 
-    def test_record_accepts_legacy_local_paths_and_rechecks_image_bytes(self):
-        self.episode["visual_review"]["evidence"] = [str(self.evidence)]
+    def test_record_rechecks_image_bytes(self):
         write(self.episode_path, self.episode)
         self.assertIsNotNone(success_record(self.root))
         self.evidence.write_bytes(b"P6\n1 1\n255\n\xff\x00\x00")
@@ -120,10 +118,15 @@ class SuccessRecordTests(unittest.TestCase):
         self.evidence.unlink()
         self.assertIsNone(success_record(self.root))
 
+    def test_record_rejects_absolute_image_paths(self):
+        self.episode["visual_review"]["evidence"] = [str(self.evidence)]
+        write(self.episode_path, self.episode)
+        self.assertIsNone(success_record(self.root))
+
     def test_review_cannot_reference_an_image_outside_the_episode(self):
         outside = self.root / "other.ppm"
         outside.write_bytes(self.evidence.read_bytes())
-        self.episode["visual_review"]["evidence"] = [str(outside)]
+        self.episode["visual_review"]["evidence"] = ["../../../../other.ppm"]
         write(self.episode_path, self.episode)
         self.assertIsNone(success_record(self.root))
 

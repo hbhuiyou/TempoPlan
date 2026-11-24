@@ -7,13 +7,11 @@ from .dual_session import DualRobotSession
 from .session import RobotSession
 
 
-def check_task_deadline(platform, layout_id, declared_s=None, *, required=False):
-    """Verify the platform deadline when available, preserving legacy adapters."""
+def check_task_deadline(platform, layout_id, declared_s=None):
+    """Read the platform's original deadline and verify any declared value."""
     read_deadline = getattr(platform, "task_deadline_s", None)
     if read_deadline is None:
-        if required:
-            raise ValueError("Provide task_deadline_s(layout_id) from the platform task configuration")
-        return None
+        raise ValueError("Provide task_deadline_s(layout_id) from the platform task configuration")
     deadline = read_deadline(layout_id)
     if isinstance(deadline, bool) or not isinstance(deadline, Real) or not math.isfinite(deadline) or deadline <= 0:
         raise ValueError(f"Invalid platform original deadline for {layout_id}: {deadline!r}")
@@ -32,7 +30,7 @@ def validate_evaluator(evaluator):
 
 def inspect_platform(platform, arm, *, layout_id, directory, views=(), declared_deadline_s=None):
     """Reset an inspection layout and check capabilities, synchronized reads and evaluator shape."""
-    deadline = check_task_deadline(platform, layout_id, declared_deadline_s, required=True)
+    deadline = check_task_deadline(platform, layout_id, declared_deadline_s)
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=False)
     platform.reset(layout_id, directory)

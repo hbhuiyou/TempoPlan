@@ -49,11 +49,11 @@ def policy(session):
     # 再次观测后，由模型决定是否执行下一条指令。
 ~~~
 
-从图像选目标时，用 `point_from_pixel()` 或 `point_from_region()` 得到世界坐标和来源 `measurement_id`。同一观测令牌用于一次显式动作或一个完整计划。仿真步已推进、令牌已使用或获取了新观测时，旧令牌会失效。抓取失败后，调用方重新观测并决定是否在声明的上限内重试。
+从图像选目标时，用 `point_from_pixel()` 或 `point_from_region()` 得到世界坐标和来源 `measurement_id`。同一观测令牌用于一次显式动作或一个完整计划。仿真步已推进、令牌已使用或获取了新观测时，旧令牌会失效。
 
 有回合预算时，单臂和双臂观测都返回 `remaining_sim_s`。模型据此为退离和稳定核验保留时间。
 
-`execute_plan()` 按给定列表执行，首个失败之后结束该计划和当回合的动作权限。可使用 [组合动作](../robot_base/actions.py) 的 `grasp_actions()` 或 `release_actions()`，由模型填写接近、抓取、放置与退离坐标，填入姿态和速度。夹爪闭合之后仍要明确发出抬升动作并看图确认；释放后核对退离和稳定。动作反馈包含请求参数、观测号、起止实测 TCP、物理用时、执行状态和停止原因。
+`execute_plan()` 按给定列表执行。每个计划最多闭爪一次，动作执行失败后结束该计划和回合的动作权限。可使用 [组合动作](../robot_base/actions.py) 的 `grasp_actions()` 或 `release_actions()`，由模型填写接近、抓取、放置与退离坐标、姿态和速度。闭爪动作完成后明确发出抬升动作并看图确认。若未夹住，只要剩余时限足够，就用新观测重新定位并提交重抓计划。释放后核对退离和稳定。动作反馈包含请求参数、观测号、起止实测 TCP、物理用时、执行状态和停止原因。
 
 ### 让外部 Agent 交互
 
@@ -68,26 +68,22 @@ def policy(session):
 
 先创建实验并记录条件。整批正式测试使用冻结的 `policy` 入口、模块实现、适配器和评估器。每轮根据当前观测自由选择现有模块、动作顺序和调用参数。参考案例的使用方式见 [任务开发与独立测试](DEVELOPMENT_AND_TESTING.md#参考回合的-9010-决策优先级)。
 
-~~~python
-from robot_base.experiment import Experiment, ExperimentSpec, VisualReview
+将[实验模板](experiment.template.json)复制为 `results/experiment.plan.json` 并填写实际条件。单臂的 `qualification` 填资格文件路径，双臂填臂名到资格文件路径的映射。使用新目录保存本次运行。
 
-spec = ExperimentSpec(
-    development_layouts=("dev_00",), test_layouts=("test_00", "test_01"),
-    original_deadline_s=7.0, development_budget_s=7.0,
-    required_verdict="goal_verified", require_gripper=True,
-    condition={
-        "model": "declared-model", "prompt_revision": "v1", "evaluator_revision": "v1",
-        "case_reference": {
-            "mode": "rolling_completed", "decision_priority": "90/10",
-            "success_role": "primary_judgment", "failure_role": "risk_review_and_refinement",
-        },
-    },
-)
+~~~python
+import json
+from pathlib import Path
+
+from robot_base.experiment import Experiment, ExperimentSpec, VisualReview
+from robot_base.io import write_json
+from robot_base.report import write_task_report
+
+plan = json.loads(Path("results/experiment.plan.json").read_text(encoding="utf-8"))
+spec = ExperimentSpec(**plan["spec"])
 experiment = Experiment.create(
     "results/run_001", ".", spec,
-    source_files=["platform_entry.py", "task_modules.py", "platform_adapter.py",
-                  "task_evaluator.py", "platform_config.json", "layouts.json", "prompt.md"],
-    qualification=qualification,
+    source_files=plan["source_files"],
+    qualification=plan["qualification"],
 )
 
 def review(observe):
@@ -97,13 +93,20 @@ def review(observe):
     return VisualReview(verdict, tuple(paths), "independent")
 
 parameters = dict(arm=arm, platform=adapter, identity=identity, policy=policy, review=review)
-development = experiment.run("development", "dev_00", **parameters)
+development = experiment.run("development", spec.development_layouts[0], **parameters)
 if development.get("score", {}).get("success_within_original_deadline"):
     for layout_id in spec.test_layouts:
         experiment.run("test", layout_id, **parameters)
-print(experiment.summary())
+
+episodes = experiment.episodes()
+summary = experiment.summary(episodes=episodes)
+write_json(experiment.directory / "summary.json", summary)
+write_task_report(experiment, task_id="your_task", label="任务名称",
+                  summary=summary, episodes=episodes)
 ~~~
 
 `source_files` 使用实际文件路径，列全任务所用的 Base 公共代码、任务入口、模块实现、平台适配器和评估器。每个回合保存 `episode.json` 和动作、观测日志 `events.jsonl`。独立评估器返回原有任务判据是否通过，审核函数只接收观测入口，提供真实视觉结论和可追溯证据。策略只接收公共会话。独立的进程或文件权限可进一步隔离同账户下的私有评估数据。实验汇总分别显示开发墙钟、正式测试墙钟、计分、未完成、基础设施失败和 Wilson 95% 区间。
+
+分阶段执行时用 `Experiment("results/run_001", ".")` 打开已有实验。确认中断进程已停止后，用 `record_interruption(phase, layout_id, reason)` 登记中断，再重新提交该布局。首次成功已归档但自动冻结未完成时，用 `freeze()` 补做冻结。完成后运行上面示例的报告生成部分。
 
 两只机械臂在同一场景交替操作时，可沿用每臂标定、原时限和冻结流程，使用[双臂固定与装配模板](DUAL_ARM_WORKFLOW.md)。

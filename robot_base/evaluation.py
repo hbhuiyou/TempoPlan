@@ -3,19 +3,14 @@ import math
 
 
 def score_episode(
-    *, evaluator_passed, action_error, elapsed_sim_s, original_deadline_s, development_budget_s=None,
+    *, evaluator_passed, action_error, elapsed_sim_s, original_deadline_s,
     visual_verdict, required_verdict, visual_evidence, review_source
 ):
     """Combine evaluator and visual evidence under the platform task deadline."""
     if not math.isfinite(elapsed_sim_s) or elapsed_sim_s < 0:
         raise ValueError("Elapsed simulation time must be finite and nonnegative")
-    if development_budget_s is None:
-        development_budget_s = original_deadline_s
-    for budget in (original_deadline_s, development_budget_s):
-        if not math.isfinite(budget) or budget <= 0:
-            raise ValueError("Time budgets must be positive and finite")
-    if not math.isclose(development_budget_s, original_deadline_s, rel_tol=0, abs_tol=1e-9):
-        raise ValueError("Development budget must equal the platform original deadline")
+    if not math.isfinite(original_deadline_s) or original_deadline_s <= 0:
+        raise ValueError("The original task deadline must be positive and finite")
     if review_source not in {"independent", "self_reviewed"}:
         raise ValueError("Specify whether the visual evidence was independently reviewed")
     if not isinstance(required_verdict, str) or not required_verdict.strip():
@@ -30,7 +25,6 @@ def score_episode(
         "review_source": review_source,
         "visual_passed": visual_passed,
         "success_within_original_deadline": complete and deadline_met,
-        "success_within_development_budget": complete and deadline_met,
     }
 
 

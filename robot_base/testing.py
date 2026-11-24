@@ -10,8 +10,9 @@ class SimulatedPlatform:
     camera_views = ("inspection",)
     supports_joint_posture = True
 
-    def __init__(self, dt=1 / 60):
+    def __init__(self, dt=1 / 60, *, deadline_s=.5):
         self.dt = dt
+        self.deadline_s = float(deadline_s)
         self.infrastructure_failures = set()
         self.layout_ids = []
         self.directory = None
@@ -38,6 +39,9 @@ class SimulatedPlatform:
     def sim_time_s(self):
         return self.dt * self.ticks
 
+    def task_deadline_s(self, layout_id):
+        return self.deadline_s
+
     def read_state(self):
         return ArmState(self.position.copy(), self.quaternion, 0., [self.opening])
 
@@ -52,7 +56,7 @@ class SimulatedPlatform:
     def stop_motion(self):
         self.stop_called = True
 
-    def set_gripper(self, *, closed):
+    def set_gripper(self, *, closed, remaining_sim_s=None):
         self.opening = 0. if closed else 1.
         self.ticks += 1
 
@@ -78,17 +82,6 @@ class SimulatedPlatform:
 
     def evaluate(self):
         return {"passed": True, "reason": "synthetic evaluator"}
-
-
-class DeadlineSimulatedPlatform(SimulatedPlatform):
-    """Simulated platform that also publishes the platform task deadline."""
-
-    def __init__(self, deadline_s=1., **kwargs):
-        super().__init__(**kwargs)
-        self.deadline_s = float(deadline_s)
-
-    def task_deadline_s(self, layout_id):
-        return self.deadline_s
 
 
 def check_adapter_contract(case, platform, *, layout_id, directory, views):

@@ -1,6 +1,5 @@
 """Continuous TCP motion over a fixed-step Cartesian simulator adapter."""
 import math
-from inspect import signature
 
 import numpy as np
 from scipy.spatial.transform import Rotation, Slerp
@@ -38,12 +37,6 @@ class ContinuousController:
                 raise ValueError("Control period and speed limits must be positive and finite")
         self.adapter = adapter
         self.gripper = gripper
-        self._gripper_accepts_budget = False
-        if gripper is not None:
-            try:
-                self._gripper_accepts_budget = "remaining_sim_s" in signature(gripper.set_gripper).parameters
-            except (TypeError, ValueError):
-                pass
         self._before_step = None
         self.dt = adapter.dt
         self.tool = {
@@ -130,10 +123,7 @@ class ContinuousController:
     def _set_gripper(self, *, closed, remaining_sim_s=None):
         if self.gripper is None:
             raise NotImplementedError("This adapter has no configured gripper")
-        if self._gripper_accepts_budget:
-            self.gripper.set_gripper(closed=closed, remaining_sim_s=remaining_sim_s)
-        else:
-            self.gripper.set_gripper(closed=closed)
+        self.gripper.set_gripper(closed=closed, remaining_sim_s=remaining_sim_s)
         return {"normalized_opening_per_joint": list(self.adapter.read_state().gripper_opening)}
 
     def open_gripper(self, *, remaining_sim_s=None):
