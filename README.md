@@ -10,16 +10,16 @@
 
 ~~~bash
 /isaac-sim/python.sh -m agent_benchmark.study prepare \
+  --study results/agent_benchmark/UNIQUE_EXPERIMENT --model MODEL_AND_DEPLOYMENT
+/isaac-sim/python.sh -m pipette_tasks.pick_up_the_tube develop \
   --study results/agent_benchmark/UNIQUE_EXPERIMENT
-/isaac-sim/python.sh -m agent_benchmark.study develop \
-  --study results/agent_benchmark/UNIQUE_EXPERIMENT \
-  --task pick_up_the_tube
-/isaac-sim/python.sh -m agent_benchmark.study run \
-  --study results/agent_benchmark/UNIQUE_EXPERIMENT \
-  --task pick_up_the_tube --index 0
+/isaac-sim/python.sh -m pipette_tasks.pick_up_the_tube run \
+  --study results/agent_benchmark/UNIQUE_EXPERIMENT --index 0
 ~~~
 
-准备阶段为九个任务各生成一个 `dev_0` 布局、每任务 100 个测试布局以及当前源码快照与哈希。测试前必须先对任务执行 `develop`，在该任务自己的 `dev_0` 上取得一次完整成功；没有成功记录的任务不允许测试，一个任务的成功也不会放行其他任务。开发回合数不限，失败回合全部保留。运行阶段等待 Coding Agent 实际查看图像，并通过现有控制接口执行任务。选点依据当前观测，最多两次真实抓取，最终结果结合原任务评估器、视觉证据与原任务时限计算。
+准备阶段为[五个已有完整实验批次的任务](pipette_tasks/README.md)各生成一个 `dev_0` 布局和 100 个测试布局，并记录声明的模型、源码快照及哈希。使用新的实验目录。准备阶段结束时，各任务仍待开发。取得本任务首次完整成功后，任务目录生成 `freeze.json`。正式入口会重新核对开发阶段、原生评估、动作日志、视觉证据及原任务时限。每个任务独立放行。
+
+启动后，Coding Agent 要在返回的回合目录读取能力、实际查看图像，并通过既有任务控制接口选择模块和参数。开发与测试都在平台原时限内运行，一回合最多两次真实抓取。每个正式布局只启动一次评价。评价开始前的基础设施失败可重试一次，评价后的中断留档并记入未完成数。
 
 查看进度。
 
@@ -28,9 +28,9 @@
   --study results/agent_benchmark/UNIQUE_EXPERIMENT
 ~~~
 
-运动资格是可选输入。需要时使用本地标定流程生成，并在 prepare 时传入 --qualification PATH。指定后，运行器核验硬件、源码和关联证据。
+TCP 任务可以使用本地标定流程生成的运动资格，在 `prepare` 时传入 `--qualification PATH`。TCP 后端会核验资格、硬件和证据。
 
-测试期间保持冻结版本。开发与测试使用同一份冻结源码；修改策略后建立新的独立批次。全部运行输出保存在 results/，该目录由 Git 忽略。
+每个任务目录包含 `experiment.json`、`episodes/`、`summary.json` 和 `REPORT.md`。首胜归档后生成 `freeze.json`。实际暂停开发时使用 `pause --reason ...` 与 `resume` 记录起止；仿真器确认退出后，可用 `interrupt --reason ...` 登记遗留回合，正式布局另带 `--index`。
 
 ## Agent 使用入口
 
@@ -48,7 +48,8 @@
 - cross_robot 提供 TCP 后端、机械臂适配及可选本地标定。
 - redevelopment 提供放置任务等辅助模块。
 - agent_benchmark 提供冻结测试入口和视觉审核记录。
+- pipette_tasks 提供五个任务的独立入口，robot_base 提供标准回合证据、放行核验和任务报告。
 - config、releases 提供配置与发布源码。
 - tests 提供接口、几何和控制约束检查。
 
-旧批次专用的报告、计时和重跑脚本使用各自原始数据路径。直接测试发布代码使用 agent_benchmark.study，新增任务开发按项目指南建立自己的记录。
+旧批次按原始实验目录和源码快照追溯。新增任务开发按项目指南建立自己的记录。

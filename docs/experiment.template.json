@@ -1,0 +1,36 @@
+{
+  "spec": {
+    "development_layouts": ["dev_00"],
+    "test_layouts": ["test_00", "test_01"],
+    "original_deadline_s": null,
+    "required_verdict": null,
+    "condition": {
+      "platform": {
+        "name": null,
+        "engine": null,
+        "sdk_version": null,
+        "adapter_revision": null,
+        "control_dt_s": null,
+        "determinism": null,
+        "launch_model": null
+      },
+      "task": null,
+      "model": null,
+      "prompt_revision": null,
+      "evaluator_revision": null,
+      "case_reference": {
+        "mode": "rolling_completed",
+        "decision_priority": "90/10",
+        "success_role": "primary_judgment",
+        "failure_role": "risk_review_and_refinement",
+        "initial_case_ids": []
+      }
+    },
+    "max_unscored_retries": 10,
+    "require_gripper": false,
+    "test_review_source": "independent",
+    "policy_config": null
+  },
+  "source_files": [],
+  "qualification": null
+}

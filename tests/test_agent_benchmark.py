@@ -1,138 +1,117 @@
-"""Study integrity: held-out scoring and seed reproducibility, no simulation."""
-import unittest
+"""Verify the Pipette study lifecycle using bridge records and stub layouts."""
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+import unittest
 from unittest.mock import patch
+
 from agent_benchmark import study
-from agent_benchmark.study import TASKS, make_layouts, evaluate_result, require_development, wilson
-from ablation.io import sha256
+from robot_base.io import sha256, write_json
+from robot_base.records import RecordError
 
 
 class StudyTests(unittest.TestCase):
-    def test_prepare_without_author_results(self):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.directory = self.root / 'study'
+        source = self.root / 'controller.py'
+        source.write_text('# frozen code\n', encoding='utf-8')
+        config = SimpleNamespace(translation_groups=[])
         registry = SimpleNamespace(
-            get_task_preset=lambda task: SimpleNamespace(robot_id='franka_panda'),
+            get_task_preset=lambda task: SimpleNamespace(robot_id='franka_panda', domain_randomization=config),
             get_task_timeout_seconds=lambda preset: 12)
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
-            source = root/'controller.py'
-            source.write_text('# frozen code\n')
-            output = root/'independent_agent'
-            with patch.multiple(study, ROOT=root, STUDY=output, QUALIFICATION=None), \
-                 patch.object(study, 'add_pipette'), \
-                 patch.object(study, 'make_layouts', return_value={'placements': []}), \
-                 patch.object(study, 'frozen_files', return_value=[source]), \
-                 patch.dict('sys.modules', {'Data.task_registry': registry}):
-                summary = study.prepare()
-                study.verify_freeze()
-                self.assertEqual(study.prepare()['plan'], summary['plan'])
-            self.assertFalse((root/'results').exists())
-            self.assertEqual(summary['completed'], 0)
-            self.assertEqual(len(summary['tasks']), 9)
-            protocol = json.loads((output/'protocol.json').read_text())
-            self.assertFalse(protocol['historical_results_visible'])
-            self.assertIsNone(protocol['motion_qualification'])
-            self.assertNotIn('planned_total', protocol)
-            self.assertEqual(protocol['development']['layout_per_task'], 'dev_0')
-            self.assertNotIn('first_source_summary_sha256', protocol)
-            self.assertNotIn('recent_ledger_sha256', protocol)
-            for spec in protocol['task_catalog']:
-                self.assertNotIn('successful_development_evidence', spec)
+        sampling = SimpleNamespace(sample_group_offsets=lambda config, rng: {'g': [float(rng.random()), 0., 0.]})
+        for item in (
+            patch.object(study, 'ROOT', self.root), patch.object(study, 'add_pipette'),
+            patch.object(study, 'frozen_files', return_value=[source]),
+            patch.dict('sys.modules', {'Data': SimpleNamespace(), 'Data.task_registry': registry,
+                                      'Data.DomainRandomization': SimpleNamespace(),
+                                      'Data.DomainRandomization.sampling': sampling}),
+        ):
+            item.start()
+            self.addCleanup(item.stop)
 
-    def layouts(self, **kwargs):
-        registry = SimpleNamespace(get_task_preset=lambda task: SimpleNamespace(
-            robot_id='franka_panda', domain_randomization=SimpleNamespace(translation_groups=[])))
-        sampling = SimpleNamespace(
-            sample_group_offsets=lambda config, rng: {'g': [float(rng.random()), 0.0, 0.0]})
-        with patch.object(study, 'add_pipette'), patch.dict('sys.modules', {
-                'Data': SimpleNamespace(), 'Data.task_registry': registry,
-                'Data.DomainRandomization': SimpleNamespace(),
-                'Data.DomainRandomization.sampling': sampling}):
-            return make_layouts(**kwargs)
+    def test_prepare_declares_only_the_five_completed_tasks(self):
+        study.prepare(self.directory, 'test deployment')
+        manifest = study.verify_preparation(self.directory)
+        self.assertEqual(tuple(manifest['definitions']), study.TASK_IDS)
+        self.assertEqual(len(study.TASK_IDS), 5)
+        self.assertFalse((self.root / 'results').exists())
+        for task in study.TASK_IDS:
+            definition = manifest['definitions'][task]
+            self.assertEqual(definition['spec']['development_layouts'], ['dev_0'])
+            self.assertEqual(len(definition['spec']['test_layouts']), 100)
+            self.assertFalse(definition['spec']['condition']['historical_results_visible'])
+            self.assertFalse((self.directory / task / 'freeze.json').exists())
 
-    def test_seed0_covers_all_900(self):
-        a = self.layouts(); b = self.layouts()
-        self.assertEqual(a, b)
-        tests = [r for r in a['placements'] if r['split'] == 'test']
-        devs = [r for r in a['placements'] if r['split'] == 'dev']
-        self.assertEqual(len(tests), 900)
-        self.assertEqual(len(devs), len(TASKS))
-        for task, _, _ in TASKS:
-            rows = [r for r in tests if r['task'] == task]
-            self.assertEqual(len(rows), 100)
-            self.assertEqual(len({str(r['group_offsets']) for r in rows}), 100)
-            self.assertEqual([r['id'] for r in devs if r['task'] == task], ['dev_0'])
-        self.assertNotEqual(tests, [r for r in self.layouts(seed=1)['placements'] if r['split'] == 'test'])
+    def test_seed_stream_keeps_test_and_development_layouts_independent(self):
+        first = study.make_layouts()
+        self.assertEqual(first, study.make_layouts())
+        self.assertEqual(len(first['placements']), 505)
+        test = lambda data: [row for row in data['placements'] if row['split'] == 'test']
+        dev = lambda data: [row for row in data['placements'] if row['split'] == 'dev']
+        self.assertEqual(test(first), test(study.make_layouts(dev_seed=7)))
+        self.assertEqual(dev(first), dev(study.make_layouts(seed=7)))
+        self.assertNotEqual(test(first), test(study.make_layouts(seed=7)))
+        self.assertEqual([row['task'] for row in dev(first)], list(study.TASK_IDS))
 
-    def test_development_layouts_do_not_move_test_layouts(self):
-        a = self.layouts(); b = self.layouts(dev_seed=7)
-        test_rows = lambda data: [r for r in data['placements'] if r['split'] == 'test']
-        dev_rows = lambda data: [r['group_offsets'] for r in data['placements'] if r['split'] == 'dev']
-        self.assertEqual(test_rows(a), test_rows(b))
-        self.assertNotEqual(dev_rows(a), dev_rows(b))
+    def bridge_records(self, folder, directory, condition, layout, deadline, qualification, on_running,
+                       *, verdict='task_complete', elapsed=3, success=True, action_error=False):
+        on_running()
+        image = folder / 'final.ppm'
+        image.write_bytes(b'P6\n1 1\n255\n\0\0\0')
+        capture = {'measurement_id': 'obs_0001', 'cameras': {'main': {'rgb': str(image)}}}
+        rows = [
+            {'op': 'start_evaluation', 'result': {'status': 'evaluation_started'}},
+            {'op': 'move_tcp_pose', **({'error': 'failed'} if action_error else {'result': {}})},
+            {'op': 'observe', 'result': capture},
+            {'op': 'finish', 'result': {'success': success}},
+        ]
+        (folder / 'trace.jsonl').write_text(''.join(json.dumps(row) + '\n' for row in rows), encoding='utf-8')
+        write_json(folder / 'private/evaluation.json',
+                   {'success': success, 'elapsed_sim_s': elapsed, 'action_error': action_error})
+        write_json(folder / 'final_review.json', {'verdict': verdict, 'measurement_id': 'obs_0001',
+                   'image_evidence': {'main': {'path': str(image), 'sha256': sha256(image)}}})
 
-    def test_development_success_unlocks_only_its_own_task(self):
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / 'freeze.json').write_text('{}')
-            success = {'study_freeze_sha256': sha256(root / 'freeze.json')}
-            ledger = {'tasks': {task: {'development': {'success': None}} for task, _, _ in TASKS}}
-            with patch.object(study, 'STUDY', root):
-                with self.assertRaisesRegex(ValueError, 'no development success'):
-                    require_development('pick_up_the_tube', ledger)
-                ledger['tasks']['pick_up_the_tube']['development']['success'] = success
-                self.assertEqual(require_development('pick_up_the_tube', ledger), success)
-                with self.assertRaisesRegex(ValueError, 'no development success'):
-                    require_development('close_the_centrifuge_lid', ledger)
+    def test_formal_run_requires_own_current_success_and_unchanged_evidence(self):
+        study.prepare(self.directory, 'test deployment')
+        task = 'pick_up_the_tube'
+        other = 'close_the_centrifuge_lid'
+        with patch.object(study, 'gpu_preflight', return_value={'cuda': True}), \
+             patch.object(study, 'launch', side_effect=self.bridge_records) as launch:
+            with self.assertRaises(RecordError):
+                study.run(self.directory, task, 'test', 0)
+            launch.assert_not_called()
+            self.assertTrue(study.run(self.directory, task, 'development')['success_within_original_deadline'])
+            with self.assertRaises(RecordError):
+                study.run(self.directory, other, 'test', 0)
+            self.assertTrue(study.run(self.directory, task, 'test', 0)['success_within_original_deadline'])
+            with self.assertRaisesRegex(ValueError, 'already started'):
+                study.run(self.directory, task, 'test', 0)
 
-    def test_development_success_must_match_the_current_freeze(self):
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / 'freeze.json').write_text('{}')
-            ledger = {'tasks': {'pick_up_the_tube': {'development': {
-                'success': {'study_freeze_sha256': '0' * 64}}}}}
-            with patch.object(study, 'STUDY', root):
-                with self.assertRaisesRegex(ValueError, 'different freeze'):
-                    require_development('pick_up_the_tube', ledger)
+            attempt = self.directory / task / 'episodes/development/dev_0/attempt_000'
+            (attempt / 'final.ppm').write_bytes(b'modified')
+            with self.assertRaisesRegex(RecordError, 'visual evidence changed'):
+                study.run(self.directory, task, 'test', 1)
+            self.assertEqual(launch.call_count, 2)
+            self.assertTrue((self.directory / task / 'REPORT.md').exists())
 
-    def test_no_success_from_visual_alone(self):
-        review = {'verdict': 'task_complete', 'image_evidence': {'main': 'proof'}}
-        result = evaluate_result({'success': False, 'elapsed_sim_s': 3}, review, 'pick_up_the_tube', 7)
-        self.assertFalse(result['success'])
-
-    def test_no_success_from_native_alone(self):
-        result = evaluate_result({'success': True, 'elapsed_sim_s': 3}, {}, 'pick_up_the_tube', 7)
-        self.assertFalse(result['success'])
-
-    def test_errors_cannot_be_erased_by_held_review(self):
-        review = {'verdict': 'task_complete', 'image_evidence': {'main': 'proof'}}
-        result = evaluate_result({'success': True, 'action_error': True, 'elapsed_sim_s': 3}, review, 'pick_up_the_tube', 7)
-        self.assertFalse(result['success'])
-
-    def test_extended_budget_is_not_original_deadline_success(self):
-        review = {'verdict': 'released_and_stable', 'image_evidence': {'main': 'proof'}}
-        result = evaluate_result({'success': True, 'elapsed_sim_s': 19.85}, review, 'place_the_petri_dish', 10)
-        self.assertFalse(result['success'])
-        self.assertFalse(result['original_deadline_met'])
-
-    def test_held_object_not_placement(self):
-        review = {'verdict': 'task_complete', 'image_evidence': {'main': 'proof'}}
-        result = evaluate_result({'success': True, 'elapsed_sim_s': 8}, review, 'place_the_petri_dish', 10)
-        self.assertFalse(result['success'])
-
-    def test_positive_task_and_placement(self):
-        for task, verdict in [('pick_up_the_tube', 'task_complete'), ('place_the_petri_dish', 'released_and_stable')]:
-            result = evaluate_result({'success': True, 'elapsed_sim_s': 6},
-                {'verdict': verdict, 'image_evidence': {'main': 'proof'}}, task, 10)
-            self.assertTrue(result['success'])
-
-    def test_unrun_has_no_success_rate(self):
-        self.assertIsNone(wilson(0, 0))
-        low, high = wilson(100, 100)
-        self.assertLess(low, .97)
-        self.assertAlmostEqual(high, 1)
+    def test_incomplete_development_cannot_freeze(self):
+        study.prepare(self.directory, 'test deployment')
+        task = 'place_the_centrifuge_tube_on_the_balance'
+        for options in ({'verdict': 'task_complete'}, {'verdict': 'released_and_stable', 'elapsed': 13},
+                        {'verdict': 'released_and_stable', 'action_error': True},
+                        {'verdict': 'released_and_stable', 'success': False}):
+            with self.subTest(options=options), patch.object(study, 'gpu_preflight', return_value={'cuda': True}), \
+                 patch.object(study, 'launch', side_effect=lambda *args: self.bridge_records(*args, **options)):
+                result = study.run(self.directory, task, 'development')
+                self.assertFalse(result['success_within_original_deadline'])
+                self.assertFalse((self.directory / task / 'freeze.json').exists())
+        with self.assertRaises(RecordError):
+            study.run(self.directory, task, 'test', 0)
 
 
 if __name__ == '__main__':

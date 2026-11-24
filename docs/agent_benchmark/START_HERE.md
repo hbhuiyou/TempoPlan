@@ -134,7 +134,7 @@ p_grasp  = p_world + 本任务声明的几何偏移
 
 ### 第七步：正式测试与报告
 
-按 [EVALUATION.md](EVALUATION.md) 在预先生成的独立新布局上执行固定数量回合，默认 10 回合。每个布局一次完整任务；允许的同回合重抓规则固定，不更换失败布局，不在测试期间改参数。
+按 [EVALUATION.md](EVALUATION.md) 在预先生成的独立新布局上执行声明数量的回合。每个布局一次完整任务。同回合重抓规则和配置保持冻结，模型根据当轮观测选择模块、动作顺序和调用参数。
 
 输出：开发回合、至首次成功用时、正式成功数/总数、原时限内成功率、仿真执行时间、端到端用时、模块复用清单及失败分类。没有执行的项目写“未测”。
 
@@ -186,20 +186,21 @@ packet = execute(
 
 每个 Agent 使用自身本次实验的会话记忆或独立文件记录形成经验。共享源码和任务配方属于共同基线，作者及其他 Agent 的历史结果默认不可见。实验开始时声明记忆保存方式与测试时的更新规则。90/10 表达成功经验优先、失败经验辅助的分析顺序；动作参数由当前观测和冻结规则确定。
 
-`agent_benchmark.study` 是共享配方的九任务入口。`prepare` 从任务注册表生成目录、时限、每任务一个 `dev_0` 布局和 100 个测试布局，再冻结当前源码，准备阶段无需作者的开发账本。`prepare` 本身不产生开发成功；测试前必须对每个任务单独执行 `develop`。比较独立开发能力时，先完成第 4 节的自身开发与冻结流程。
+`agent_benchmark.study` 为[五个已完成历史批次的 Pipette 任务](../../pipette_tasks/README.md)准备独立目录。`prepare` 从原生注册表读取时限，生成每任务一个 `dev_0` 和 100 个测试布局，保存本批模型条件和源码快照。开发证据来自各任务自己的 `develop`。比较独立开发能力时，先完成第 4 节的自身开发与冻结流程。
 
 为每个 Agent 和批次指定独立输出目录，在具备 Isaac Python 与 Pipette 环境的项目根目录执行下面的准备、开发命令。准备阶段冻结提供的代码并生成本次布局，全部开发与测试记录写入本次目录。
 
 ```bash
 /isaac-sim/python.sh -m agent_benchmark.study prepare \
+  --study results/agent_benchmark/UNIQUE_EXPERIMENT --model MODEL_AND_DEPLOYMENT
+/isaac-sim/python.sh -m pipette_tasks.pick_up_the_tube develop \
   --study results/agent_benchmark/UNIQUE_EXPERIMENT
-/isaac-sim/python.sh -m agent_benchmark.study develop \
-  --study results/agent_benchmark/UNIQUE_EXPERIMENT \
-  --task pick_up_the_tube
 /isaac-sim/python.sh -m agent_benchmark.study status \
   --study results/agent_benchmark/UNIQUE_EXPERIMENT
 ```
 
-`prepare` 生成实验文件，`develop --task TASK_ID` 在该任务的 `dev_0` 上跑开发回合（回合数不限，失败全部保留），取得首次完整成功后才允许 `run --task TASK_ID --index INDEX --study ...` 启动该任务的测试仿真；一个任务的成功不会放行其他任务。运行器按原评估器和当前视觉证据评分。`--qualification` 可选，使用时指定复现者在本地生成的资格文件。`close_lid_rerun` 是依赖原始归档的专用历史入口，代码发布的独立测试使用 `agent_benchmark.study`。
+`develop` 在任务自己的 `dev_0` 上运行开发回合，保留全部失败。首次完整成功后才允许在该任务入口执行 `run --index INDEX --study ...`。正式放行会核验该任务的 `freeze.json`、原生评估、动作及终态图像证据。每个任务生成独立的 `REPORT.md`。TCP 任务可在准备时指定复现者本地生成的 `--qualification` 文件。
+
+每轮完成动作后，重新观察终态并实际查看图像，再用 `agent_benchmark.review.finish` 提交结论。放天平使用 `released_and_stable`，其余四个发布任务使用 `task_complete`。未完成或不能确认时分别提交 `not_complete` 或 `uncertain`。
 
 已有原始评估器可能返回笼统的 `timeout`：即使 0 次动作、0 秒仿真，主动结束未完成回合也可能得到此标签。分类必须结合动作轨迹、实际时间和异常，不能只看标签推断“因时限中断”。

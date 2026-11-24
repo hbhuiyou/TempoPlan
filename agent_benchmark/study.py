@@ -1,432 +1,382 @@
-"""Independent 9-task study with per-task development gating.
-
-Each task needs its own single-layout development success before its 100-episode
-test batch. A success for one task never authorizes another task, and there is no
-required global test total. The launcher intentionally waits for actual model image
-review and interaction; it never synthesizes image judgments or repeats a
-successful trajectory blindly.
-"""
+"""Prepare and run independent Pipette task experiments with the existing bridges."""
 
 import argparse
-from datetime import datetime, timezone
-import hashlib
+from dataclasses import asdict
 import json
-import math
 import os
 from pathlib import Path
 import shutil
 import signal
 import subprocess
-import sys
 import time
 
-from ablation.io import write_json, sha256, archive_depths
+from ablation.io import archive_depths
 from cap.equipment import ROOT, add_pipette
+from pipette_tasks import TASKS
+from robot_base import records
+from robot_base.experiment import Experiment, ExperimentSpec
+from robot_base.io import sha256, write_json
+from robot_base.report import write_task_report
+
+from .evidence import archive_episode, read_json, required_verdict
 
 
-STUDY = ROOT / 'results/agent_benchmark/frozen_code_test'
-TASKS = [
-    ('pick_up_the_tube', '抓取试管', 'tcp'),
-    ('pick_up_the_pipette', '抓取并转移移液枪', 'legacy'),
-    ('close_the_centrifuge_lid', '关闭离心机盖', 'legacy'),
-    ('take_out_the_petri_dish', '从培养箱取出培养皿', 'legacy'),
-    ('place_the_centrifuge_tube_on_the_balance', '离心管放电子天平', 'legacy'),
-    ('take_the_centrifuge_tube_from_the_balance', '从电子天平取走离心管', 'legacy'),
-    ('close_the_spectrophotometer', '关闭分光光度计盖', 'legacy'),
-    ('place_the_pipette_on_the_pipette_stand', '移液枪放回架子', 'extended_tcp'),
-    ('place_the_petri_dish', '培养皿放入培养箱', 'extended_tcp'),
-]
-QUALIFICATION = None
-
-
-def stamp():
-    return datetime.now(timezone.utc).isoformat()
+DEFAULT_STUDY = ROOT / 'results/agent_benchmark/pipette_tasks'
+ISAAC_PYTHON = os.environ.get('ISAAC_SIM_PYTHON', '/isaac-sim/python.sh')
+TASK_IDS = tuple(task for task, _, _ in TASKS)
+TEST_COUNT = 100
 
 
 def frozen_files():
-    paths = []
-    for directory in ['cap', 'ablation', 'modular', 'recovery', 'generalization', 'cross_robot', 'redevelopment', 'agent_benchmark']:
-        paths.extend((ROOT/directory).glob('*.py'))
-    paths.extend((ROOT/'config/cross_robot_tools').glob('franka_panda.json'))
-    if QUALIFICATION is not None:
-        paths.append(QUALIFICATION)
-    return sorted(set(paths))
+    directories = ('cap', 'ablation', 'modular', 'recovery', 'generalization', 'cross_robot',
+                   'redevelopment', 'agent_benchmark', 'robot_base', 'pipette_tasks')
+    paths = [path for directory in directories for path in (ROOT / directory).rglob('*.py')]
+    paths.extend([ROOT / 'config/cross_robot_tools/franka_panda.json',
+                  ROOT / 'AGENTS.md', ROOT / 'docs/agent_benchmark/PROMPT.md'])
+    return sorted(paths)
 
 
-def make_layouts(seed=0, count=100, dev_seed=1):
+def make_layouts(seed=0, count=TEST_COUNT, dev_seed=1):
     import numpy as np
     add_pipette()
     from Data.task_registry import get_task_preset
     from Data.DomainRandomization.sampling import sample_group_offsets
+
     rng = np.random.default_rng(seed)
     rows = []
-    for task, _, _ in TASKS:
+    for task in TASK_IDS:
         config = get_task_preset(task).domain_randomization
-        if any(g.surface_placement is not None for g in config.translation_groups):
+        if any(group.surface_placement is not None for group in config.translation_groups):
             raise ValueError('Surface-constrained tasks need a declared surface sampler')
-        for i in range(count):
-            rows.append({'task': task, 'id': f'test_{i:03}', 'split': 'test',
+        for index in range(count):
+            rows.append({'task': task, 'id': f'test_{index:03}', 'split': 'test',
                          'group_offsets': sample_group_offsets(config, rng)})
-    # Development layouts use their own stream so the frozen test layouts never move.
     dev_rng = np.random.default_rng(dev_seed)
-    for task, _, _ in TASKS:
+    for task in TASK_IDS:
         config = get_task_preset(task).domain_randomization
         rows.append({'task': task, 'id': 'dev_0', 'split': 'dev',
                      'group_offsets': sample_group_offsets(config, dev_rng)})
-    return {'seed': seed, 'dev_seed': dev_seed,
+    return {'seed': seed, 'dev_seed': dev_seed, 'count_per_task': count, 'placements': rows,
             'generator': 'numpy.default_rng, one stream, catalog order',
-            'count_per_task': count, 'development_layout_per_task': 'dev_0', 'placements': rows,
-            'policy_access': 'Offsets are evaluator/environment data, not controller targets.'}
+            'policy_access': 'Offsets are environment data, not controller targets.'}
 
 
-def prepare():
-    if STUDY.exists():
-        verify_freeze()
-        return status()
+def prepare(directory, model, qualification=None):
+    if directory.exists():
+        manifest = verify_preparation(directory)
+        definition = manifest['definitions'][TASK_IDS[0]]
+        if model is not None and model != definition['spec']['condition']['model']:
+            raise ValueError('Prepared model differs; create an independent study')
+        if qualification is not None and str(qualification.resolve()) != definition['qualification']:
+            raise ValueError('Prepared qualification differs; create an independent study')
+        return
+    if not model or not model.strip():
+        raise ValueError('Declare the model and deployment configuration with --model')
     add_pipette()
     from Data.task_registry import get_task_preset, get_task_timeout_seconds
-    qualification_path = None
-    if QUALIFICATION is not None:
-        if not QUALIFICATION.is_file():
-            raise FileNotFoundError('Requested qualification does not exist: '+str(QUALIFICATION))
-        qualification_path = str(QUALIFICATION.relative_to(ROOT))
+
     layouts = make_layouts()
-    # Task availability comes from the declared catalog and shared modules.
-    STUDY.mkdir(parents=True, exist_ok=False)
-    write_json(STUDY/'layouts.json', layouts)
+    sources = frozen_files()
+    if qualification is not None:
+        qualification = qualification.resolve(strict=True)
+        qualification.relative_to(ROOT)
+        sources.append(qualification)
     catalog = []
     for task, label, backend in TASKS:
         preset = get_task_preset(task)
-        assert preset.robot_id == 'franka_panda'
-        catalog.append({'task': task, 'label': label, 'backend': backend,
-                        'robot': preset.robot_id, 'deadline_sim_s': get_task_timeout_seconds(preset)})
-    write_json(STUDY/'protocol.json', {
-        'created_at': stamp(), 'seed': 0, 'count_per_task': 100, 'per_task_test_episodes': 100,
-        'agent': 'current interactive model session', 'exact_model_deployment_id': None,
-        'knowledge_condition': 'existing modules and completed task recipes',
-        'motion_qualification': qualification_path,
-        'historical_results_visible': False,
-        'memory_scope': 'Current agent experiment only; shared modules and recipes are the common baseline.',
-        'phase': 'per_task_development_then_test', 'task_policy_changes_allowed': False,
-        'development': {
-            'mode': 'per_task_frozen_code',
-            'layout_per_task': 'dev_0',
-            'rounds': 'unlimited until the first success',
-            'pass_rule': 'one success on the task development layout; each task is independent',
-            'cross_task_rule': 'A development success for one task never authorizes testing another task.',
-            'record': 'Every development round is kept under development/<task>/dev_0/, failures included.',
-        },
-        'max_grasp_attempts': 2, 'timing_condition': 'original task deadlines',
-        'task_catalog': catalog,
-        'exclusions': ['open_the_water_bath_lid', 'open_the_centrifuge_lid',
-                       'place_the_conical_flask_on_the_orbital_shaker',
-                       'grasp_erlenmeyer_flask_from_orbital_shaker', 'microscope_observation', 'beaker_tasks'],
-        'scope_note': 'Nine declared tasks; each task needs its own development success before its own test batch. There is no required global test total, and untested tasks are reported as not tested.',
-        'visual_review': 'Current model actually views images. No independent second reviewer is available; results are self_reviewed/provisional.',
-        'fixed_views': ['top', 'main'],
-        'observer_repositioning': 'Only completed Petri strategy may move its main observer using current RGB-D anchors.',
-        'wrist': 'RGB only, if existing strategy needs it; all use must be logged.',
-        'randomness': 'Layout RNG seed0; Python/NumPy/Torch initialization seed0. GPU physics not claimed bitwise deterministic.',
-        'infrastructure': 'Pre-evaluation startup failures do not count toward100. After evaluation, interruption requires evidence and separate exclusion record.',
-        'layout_manifest_sha256': sha256(STUDY/'layouts.json'),
-    })
-    sources = {}
-    for source in frozen_files():
-        rel = source.relative_to(ROOT)
-        dest = STUDY/'source_snapshot'/rel
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, dest)
-        sources[str(rel)] = sha256(source)
-    write_json(STUDY/'freeze.json', {'created_at': stamp(), 'files': sources,
-        'protocol_sha256': sha256(STUDY/'protocol.json'),
-        'layouts_sha256': sha256(STUDY/'layouts.json'),
-        'snapshot': 'All listed controller/helper/launcher files are frozen before first test.'})
-    write_json(STUDY/'ledger.json', {'created_at': stamp(), 'phase': 'per_task_development_then_test',
-        'planned_per_task': 100, 'seed': 0,
-        'tasks': {task: {'planned': 100,
-                         'development': {'layout': 'dev_0', 'episodes': [], 'success': None},
-                         'episodes': []} for task, _, _ in TASKS}})
-    return status()
+        if preset.robot_id != 'franka_panda':
+            raise ValueError(f'Unexpected robot for {task}: {preset.robot_id}')
+        catalog.append(dict(task=task, label=label, backend=backend,
+                            deadline_sim_s=get_task_timeout_seconds(preset)))
+
+    directory.mkdir(parents=True, exist_ok=False)
+    write_json(directory / 'layouts.json', layouts)
+    layouts_digest = sha256(directory / 'layouts.json')
+    source_hashes = {}
+    for source in sorted(set(sources)):
+        name = source.relative_to(ROOT).as_posix()
+        snapshot = directory / 'source_snapshot' / name
+        snapshot.parent.mkdir(parents=True, exist_ok=True)
+        source_hashes[name] = sha256(source)
+        shutil.copyfile(source, snapshot)
+        if sha256(snapshot) != source_hashes[name]:
+            raise ValueError(f'Source changed while copying: {name}')
+
+    definitions = {}
+    for item in catalog:
+        task = item['task']
+        experiment_dir = directory / task
+        experiment_dir.mkdir()
+        spec = ExperimentSpec(
+            development_layouts=('dev_0',), test_layouts=tuple(f'test_{i:03}' for i in range(TEST_COUNT)),
+            original_deadline_s=item['deadline_sim_s'], required_verdict=required_verdict(task),
+            max_unscored_retries=1, require_gripper=task != 'close_the_centrifuge_lid',
+            test_review_source='self_reviewed',
+            condition={**item, 'model': model, 'robot': 'franka_panda', 'seed': 0,
+                       'solver': 'limit_aware', 'tcp_motion_policy': 'continuous',
+                       'legacy_motion_policy': 'frozen_v2' if item['backend'] == 'legacy' else None,
+                       'max_grasp_attempts': 2, 'historical_results_visible': False,
+                       'decision_policy': 'Current observations, documented task modules and online parameters',
+                       'layouts_sha256': layouts_digest},
+        )
+        definition = {'spec': asdict(spec), 'qualification': str(qualification) if qualification else None}
+        definitions[task] = definition
+        write_json(experiment_dir / 'experiment.json', {**definition, 'development_started_epoch': None})
+        write_json(experiment_dir / 'pauses.json', [])
+
+    write_json(directory / 'prepared.json', {'sources': source_hashes, 'definitions': definitions,
+               'layouts_sha256': layouts_digest})
+    for item in catalog:
+        task_status(Experiment(directory / item['task'], ROOT), item['task'], item['label'], publish=True)
 
 
-def verify_freeze():
-    data = json.loads((STUDY/'freeze.json').read_text())
-    for rel, expected in data['files'].items():
-        if sha256(ROOT/rel) != expected or sha256(STUDY/'source_snapshot'/rel) != expected:
-            raise ValueError('Frozen source changed: '+rel)
-    for name in ['protocol', 'layouts']:
-        if sha256(STUDY/f'{name}.json') != data[f'{name}_sha256']:
-            raise ValueError('Frozen study file changed: '+name)
-    return data
+def verify_preparation(directory):
+    manifest = read_json(directory / 'prepared.json')
+    for name, digest in manifest['sources'].items():
+        if sha256(ROOT / name) != digest or sha256(directory / 'source_snapshot' / name) != digest:
+            raise ValueError(f'Prepared source changed: {name}')
+    if sha256(directory / 'layouts.json') != manifest['layouts_sha256']:
+        raise ValueError('Prepared layouts changed')
+    return manifest
 
 
-def gpu_preflight():
+def gpu_preflight(directory):
     program = ('import json,torch; '
                'print(json.dumps({"cuda":torch.cuda.is_available(),"count":torch.cuda.device_count(),'
                '"gpu":torch.cuda.get_device_name(0) if torch.cuda.is_available() else None}))')
-    p = subprocess.run(['/isaac-sim/python.sh', '-c', program], capture_output=True, text=True, timeout=60)
-    lines = [s for s in p.stdout.splitlines() if s.startswith('{')]
-    if p.returncode or not lines:
-        raise RuntimeError('CUDA preflight could not execute: '+p.stderr[-1000:])
-    result = json.loads(lines[-1]); result['checked_at'] = stamp()
-    folder = STUDY/'preflight'; folder.mkdir(exist_ok=True)
-    write_json(folder/f'{time.time_ns()}.json', result)
+    process = subprocess.run([ISAAC_PYTHON, '-c', program], capture_output=True, text=True, timeout=60)
+    lines = [line for line in process.stdout.splitlines() if line.startswith('{')]
+    if process.returncode or not lines:
+        raise RuntimeError('CUDA preflight could not execute: ' + process.stderr[-1000:])
+    result = json.loads(lines[-1])
+    write_json(directory / 'preflight' / f'{time.time_ns()}.json', result)
     if not result['cuda'] or result['count'] < 1:
         raise RuntimeError('CUDA/GPU unavailable; no task episode started or counted')
     return result
 
 
-def evaluate_result(native, review, task, deadline):
-    """A false native result or missing final image proof can never score success."""
-    required = 'released_and_stable' if task in {
-        'place_the_petri_dish', 'place_the_pipette_on_the_pipette_stand',
-        'place_the_centrifuge_tube_on_the_balance'} else 'task_complete'
-    verified = review.get('verdict') == required and bool(review.get('image_evidence'))
-    passed = bool(native.get('success') and not native.get('action_error') and verified
-                  and native.get('elapsed_sim_s', math.inf) <= deadline+1e-6)
-    reason = native.get('reason', 'native_result_missing')
-    if native.get('success') and not verified:
-        reason = 'final_visual_completion_not_verified'
-    if native.get('elapsed_sim_s', math.inf) > deadline+1e-6:
-        reason = 'original_deadline_exceeded'
-    return {**native, 'success': passed, 'native_success': bool(native.get('success')),
-            'visual_verdict': review.get('verdict', 'missing'),
-            'visual_review_status': 'self_reviewed_provisional',
-            'original_deadline_met': native.get('elapsed_sim_s', math.inf) <= deadline+1e-6,
-            'reason': reason}
+def launch(folder, directory, condition, layout, deadline, qualification, on_running):
+    from cap.client import RobotAPI
 
-
-def require_development(task, ledger=None):
-    ledger = ledger if ledger is not None else json.loads((STUDY/'ledger.json').read_text())
-    record = (ledger['tasks'].get(task) or {}).get('development') or {}
-    success = record.get('success')
-    if not success:
-        raise ValueError('Task ' + task + ' has no development success; run develop --task ' + task + ' first')
-    if success.get('study_freeze_sha256') != sha256(STUDY/'freeze.json'):
-        raise ValueError('Development success for ' + task + ' belongs to a different freeze; redo develop --task ' + task)
-    return success
-
-
-def _launch(folder, task, layout, split, spec, qualification_path, on_running):
-    source = json.loads((STUDY/'freeze.json').read_text())
-    gpu = gpu_preflight()
-    write_json(folder/'source_manifest.json', {
-        'task': task, 'robot': 'franka_panda', 'split': split, 'layout': layout,
-        'files': source['files'], 'motion_policy': 'continuous' if spec['backend'] != 'legacy' else 'frozen_v2',
-        'backend': spec['backend'], 'seed': 0, 'episode_kind': 'task',
-        'budget_sim_s': spec['deadline_sim_s'], 'original_timeout_sim_s': spec['deadline_sim_s'],
-        'recovery_budget_sim_s': spec['deadline_sim_s'], 'max_attempts': 2,
-        'study_freeze_sha256': sha256(STUDY/'freeze.json'), 'source_snapshot': str(STUDY/'source_snapshot'),
-        'layouts_sha256': sha256(STUDY/'layouts.json'), 'gpu': gpu,
-        'started_epoch': time.time(), 'true_agent_origin': 'current model session, deployment ID unavailable',
-        'old_origin_field_note': 'Legacy helper may contain a historical Codex label; it is not authoritative model identity.'})
     env = dict(os.environ, PYTHONPATH=str(ROOT), PYTHONDONTWRITEBYTECODE='1',
                PYTHONHASHSEED='0', OPENBLAS_NUM_THREADS='1', OMP_NUM_THREADS='1')
-    command = ['/isaac-sim/python.sh', '-u', '-m', 'agent_benchmark.bridge', '--headless',
-        '--run', str(folder), '--task', task, '--layout', layout, '--layouts', str(STUDY/'layouts.json'),
-        '--budget', str(spec['deadline_sim_s']), '--backend', spec['backend'], '--seed', '0',
-        '--robot', 'franka_panda', '--solver', 'limit_aware', '--motion-policy', 'continuous',
-        '--tool', str(ROOT/'config/cross_robot_tools/franka_panda.json')]
-    if qualification_path:
-        command += ['--qualification', str(ROOT/qualification_path)]
-    process = None
-    started = time.monotonic()
-    with (folder/'simulator.log').open('w') as log:
+    command = [ISAAC_PYTHON, '-u', '-m', 'agent_benchmark.bridge', '--headless',
+               '--run', str(folder), '--task', condition['task'], '--layout', layout,
+               '--layouts', str(directory / 'layouts.json'), '--budget', str(deadline),
+               '--backend', condition['backend'], '--seed', str(condition['seed']),
+               '--robot', condition['robot'], '--solver', condition['solver'],
+               '--motion-policy', condition['tcp_motion_policy'],
+               '--tool', str(ROOT / 'config/cross_robot_tools/franka_panda.json')]
+    if qualification:
+        command += ['--qualification', qualification]
+
+    with (folder / 'simulator.log').open('w', encoding='utf-8') as log:
+        process = subprocess.Popen(command, cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT,
+                                   start_new_session=True)
         try:
-            process = subprocess.Popen(command, cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
-            write_json(folder/'process.json', {'pid': process.pid, 'started_at': stamp(), 'command': command})
-            while not (folder/'ready.json').exists():
-                if process.poll() is not None: raise RuntimeError('Simulator startup failed; inspect simulator.log')
-                if time.monotonic()-started > 240: raise TimeoutError('Simulator startup exceeded240s')
+            write_json(folder / 'process.json', {'pid': process.pid, 'command': command})
+            deadline_wall = time.monotonic() + 240
+            while not (folder / 'ready.json').exists():
+                if process.poll() is not None:
+                    raise RuntimeError('Simulator startup failed; inspect simulator.log')
+                if time.monotonic() >= deadline_wall:
+                    raise TimeoutError('Simulator startup exceeded 240 s')
                 time.sleep(.2)
-            from cap.client import RobotAPI
             RobotAPI(folder).call('start_evaluation')
             on_running()
-            print(json.dumps({'ready': str(folder), 'backend': spec['backend'], 'deadline_sim_s': spec['deadline_sim_s']}, ensure_ascii=False), flush=True)
-            while not (folder/'private/evaluation.json').exists():
-                if process.poll() is not None: raise RuntimeError('Simulator terminated before finish')
+            print(json.dumps({'ready': str(folder), 'backend': condition['backend'],
+                              'deadline_sim_s': deadline}), flush=True)
+            while not (folder / 'private/evaluation.json').exists():
+                if process.poll() is not None:
+                    raise RuntimeError('Simulator terminated before finish')
                 time.sleep(.2)
-            native = json.loads((folder/'private/evaluation.json').read_text())
-            review = json.loads((folder/'final_review.json').read_text()) if (folder/'final_review.json').exists() else {}
-            result = evaluate_result(native, review, task, spec['deadline_sim_s'])
-            if (folder/'controller_error.json').exists():
-                result.update(success=False, reason='controller_execution_error')
-            result.update(task=task, layout=layout, robot='franka_panda', split=split, seed=0,
-                          wall_s=time.monotonic()-started, finished_at=stamp(), budget_sim_s=spec['deadline_sim_s'])
-            write_json(folder/'result.json', result)
-            return result
         finally:
-            if process and process.poll() is None:
-                try: process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
+            if process.poll() is None:
+                if not (folder / 'private/evaluation.json').exists():
                     os.killpg(process.pid, signal.SIGTERM)
-                    try: process.wait(timeout=8)
-                    except subprocess.TimeoutExpired:
-                        os.killpg(process.pid, signal.SIGKILL); process.wait()
-            archive_depths(folder)
+                try:
+                    process.wait(timeout=8)
+                except subprocess.TimeoutExpired:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    process.wait()
 
 
-def run(task, index):
-    verify_freeze()
-    if task not in dict((t, b) for t, _, b in TASKS) or not 0 <= index < 100:
-        raise ValueError('Only declared tasks and test indices0..99 are allowed')
-    ledger = json.loads((STUDY/'ledger.json').read_text())
-    require_development(task, ledger)
-    layout = f'test_{index:03}'
-    previous = [e for e in ledger['tasks'][task]['episodes'] if e['layout'] == layout]
-    if any(e.get('counted', False) for e in previous):
-        raise ValueError('Layout already started a scored episode; no silent repeat')
-    if any(e['status'] in {'launching', 'running'} for e in previous):
-        raise ValueError('An existing launch must be reconciled before retry')
-    protocol = json.loads((STUDY/'protocol.json').read_text())
-    spec = next(s for s in protocol['task_catalog'] if s['task'] == task)
-    qualification_path = protocol.get('motion_qualification')
-    folder = STUDY/'test'/task/layout/f'run_{len(previous):02}'
-    folder.mkdir(parents=True, exist_ok=False)
-    entry = {'layout': layout, 'run': str(folder.relative_to(ROOT)), 'status': 'launching',
-             'counted': False, 'launch_at': stamp()}
-    ledger['tasks'][task]['episodes'].append(entry); write_json(STUDY/'ledger.json', ledger)
-
-    def on_running():
-        entry.update(status='running', counted=True, evaluation_started_at=stamp())
-        write_json(STUDY/'ledger.json', ledger)
-
-    try:
-        result = _launch(folder, task, layout, 'test', spec, qualification_path, on_running)
-        entry.update(status='completed', success=result['success'], reason=result['reason'],
-                     elapsed_sim_s=result['elapsed_sim_s'], finished_at=stamp())
-        write_json(STUDY/'ledger.json', ledger)
-        print(json.dumps(result, ensure_ascii=False), flush=True)
-        status()
-    except Exception as exc:
-        entry.update(status='interrupted_after_evaluation' if entry['counted'] else 'startup_failed',
-                     error=str(exc), stopped_at=stamp())
-        write_json(folder/'infrastructure_error.json', entry)
-        write_json(STUDY/'ledger.json', ledger)
-        status()
-        raise
+def verify_success(experiment, manifest):
+    verified = records.require_success(experiment.directory)
+    frozen = read_json(Path(verified['freeze']))
+    if frozen['sources'] != manifest['sources']:
+        raise ValueError('First success belongs to different prepared sources')
+    episode_path = Path(verified['episode'])
+    episode = read_json(episode_path)
+    native = episode_path.parent / 'private/evaluation.json'
+    if sha256(native) != episode['evaluator']['sha256'] or read_json(native)['success'] is not True:
+        raise ValueError('Pipette native evaluator evidence changed')
+    if sha256(episode_path.parent / 'trace.jsonl') != episode['trace_sha256']:
+        raise ValueError('Pipette bridge trace changed')
+    if sha256(episode_path.parent / 'final_review.json') != episode['visual_review']['sha256']:
+        raise ValueError('Pipette final visual review changed')
+    return verified
 
 
-def develop(task):
-    verify_freeze()
-    if task not in dict((t, b) for t, _, b in TASKS):
-        raise ValueError('Only declared tasks may be developed')
-    ledger = json.loads((STUDY/'ledger.json').read_text())
-    if 'development' not in ledger['tasks'][task]:
-        raise ValueError('This study has no development record; create a new study with prepare')
-    record = ledger['tasks'][task]['development']
-    if record.get('success'):
-        raise ValueError('Task ' + task + ' already has a development success; run its test batch')
-    protocol = json.loads((STUDY/'protocol.json').read_text())
-    spec = next(s for s in protocol['task_catalog'] if s['task'] == task)
-    qualification_path = protocol.get('motion_qualification')
-    folder = STUDY/'development'/task/record['layout']/f'run_{len(record["episodes"]):02}'
-    folder.mkdir(parents=True, exist_ok=False)
-    entry = {'layout': record['layout'], 'run': str(folder.relative_to(ROOT)), 'status': 'launching',
-             'counted': False, 'launch_at': stamp()}
-    record['episodes'].append(entry); write_json(STUDY/'ledger.json', ledger)
-
-    def on_running():
-        entry.update(status='running', counted=True, evaluation_started_at=stamp())
-        write_json(STUDY/'ledger.json', ledger)
-
-    try:
-        result = _launch(folder, task, record['layout'], 'dev', spec, qualification_path, on_running)
-        entry.update(status='completed', success=result['success'], reason=result['reason'],
-                     elapsed_sim_s=result['elapsed_sim_s'], finished_at=stamp())
-        if result['success'] and record.get('success') is None:
-            record['success'] = {'run': str(folder.relative_to(ROOT)), 'finished_at': stamp(),
-                                 'study_freeze_sha256': sha256(STUDY/'freeze.json'),
-                                 'source_manifest_sha256': sha256(folder/'source_manifest.json')}
-        write_json(STUDY/'ledger.json', ledger)
-        print(json.dumps(result, ensure_ascii=False), flush=True)
-        status()
-        return result
-    except Exception as exc:
-        entry.update(status='interrupted_after_evaluation' if entry['counted'] else 'startup_failed',
-                     error=str(exc), stopped_at=stamp())
-        write_json(folder/'infrastructure_error.json', entry)
-        write_json(STUDY/'ledger.json', ledger)
-        status()
-        raise
+def seal_success(experiment, episode, manifest):
+    freeze_path = experiment.directory / 'freeze.json'
+    if not freeze_path.exists():
+        write_json(freeze_path, dict(first_success=episode['run'],
+                   definition_sha256=episode['definition_sha256'], sources=episode['source_hashes'],
+                   policy=episode['policy'], frozen_epoch=time.time()))
+    return verify_success(experiment, manifest)
 
 
-def wilson(successes, total):
-    if not total: return None
-    z = 1.96; p = successes/total; d = 1+z*z/total
-    c = (p+z*z/(2*total))/d
-    h = z*math.sqrt(p*(1-p)/total+z*z/(4*total*total))/d
-    return [c-h, c+h]
-
-
-def status():
-    ledger = json.loads((STUDY/'ledger.json').read_text())
-    rows = []
-    for task, label, _ in TASKS:
-        episodes = ledger['tasks'][task]['episodes']
-        finished = [e for e in episodes if e['status'] == 'completed']
-        successes = sum(bool(e.get('success')) for e in finished)
-        development = ledger['tasks'][task].get('development') or {}
-        dev_episodes = development.get('episodes', [])
-        dev_finished = [e for e in dev_episodes if e['status'] == 'completed']
-        rows.append({'task': task, 'label': label, 'planned_test_episodes': 100,
-                     'development': {'layout': development.get('layout', 'dev_0'),
-                                     'rounds': len(dev_episodes),
-                                     'completed_rounds': len(dev_finished),
-                                     'failures': sum(not e.get('success') for e in dev_finished),
-                                     'success': development.get('success')},
-                     'tested': bool(episodes), 'completed': len(finished),
-                     'successes': successes, 'success_rate': successes/len(finished) if finished else None,
-                     'wilson_95': wilson(successes, len(finished)),
-                     'started_task_episodes': sum(bool(e.get('counted')) for e in episodes),
-                     'startup_failures': sum(e['status'] == 'startup_failed' for e in episodes),
-                     'interrupted_after_evaluation': sum(e['status'] == 'interrupted_after_evaluation' for e in episodes)})
-    summary = {'updated_at': stamp(), 'seed': 0,
-               'plan': {'per_task_test_episodes': 100, 'independent_tasks': len(TASKS),
-                        'note': 'Each task is an independent batch gated by its own development success. '
-                                'There is no required global test total; untested tasks are reported as not tested.'},
-               'tasks': rows, 'tested_tasks': sum(r['tested'] for r in rows),
-               'development_succeeded_tasks': sum(bool(r['development']['success']) for r in rows),
-               'completed': sum(r['completed'] for r in rows),
-               'review_status': 'self_reviewed_provisional'}
-    write_json(STUDY/'summary.json', summary)
-    text = ['# 当前模型：每任务 100 回合、种子 0（各任务独立）', '',
-            '每个任务先在自己的 dev_0 布局开发到首次成功，该任务才允许进入测试；任务之间互不放行。没有全局 900 回合的承诺，未测任务记为未测。', '',
-            '| 任务 | 开发 | 已完成/计划 | 成功 | 当前成功率 |', '|---|---|---:|---:|---:|']
-    for r in rows:
-        rate = f"{r['success_rate']:.1%}" if r['success_rate'] is not None else '未测'
-        dev = '成功' if r['development']['success'] else ('未成功' if r['development']['completed_rounds'] else '未开始')
-        dev += f"（{r['development']['rounds']} 轮）"
-        text.append(f"| {r['label']} | {dev} | {r['completed']}/100 | {r['successes']} | {rate} |")
-    text.extend(['', '未完成100回合的项目仅为阶段结果，不能当作完整100回合成功率。',
-                 '启动失败和评价后中断另见summary.json与ledger.json；不伪造未执行的成绩。', ''])
-    (STUDY/'REPORT.md').write_text('\n'.join(text))
+def task_status(experiment, task, label, *, publish=False):
+    definition = read_json(experiment.directory / 'experiment.json')
+    episodes = experiment.episodes()
+    if definition['development_started_epoch'] is None:
+        summary = dict(planned_tests=TEST_COUNT, scored_tests=0, incomplete_tests=TEST_COUNT,
+                       development_rounds=0, first_success=None, successes=0, success_rate=None)
+    else:
+        summary = experiment.summary(detail=True, episodes=episodes)
+    if publish:
+        write_json(experiment.directory / 'summary.json', summary)
+        write_task_report(experiment, task_id=task, label=label, summary=summary, episodes=episodes,
+                          evidence=('experiment.json', 'freeze.json', 'summary.json', 'episodes/',
+                                    '../prepared.json', '../layouts.json'))
     return summary
 
 
-def main():
-    global STUDY, QUALIFICATION
+def run(directory, task, phase, index=None):
+    experiment = Experiment(directory / task, ROOT)
+    definition_file = experiment.directory / 'experiment.json'
+    with experiment._lock():
+        manifest = verify_preparation(directory)
+        definition = read_json(definition_file)
+        if {key: definition[key] for key in ('spec', 'qualification')} != manifest['definitions'][task]:
+            raise ValueError('Prepared experiment conditions changed')
+        spec = definition['spec']
+        condition = spec['condition']
+        deadline = spec['original_deadline_s']
+        all_episodes = experiment.episodes()
+        if any(row['status'] == 'running' for row in all_episodes):
+            raise ValueError('An existing attempt must finish or be reconciled before starting another')
+
+        if phase == 'test':
+            verify_success(experiment, manifest)
+            layout = spec['test_layouts'][index]
+        else:
+            layout = spec['development_layouts'][0]
+            first = experiment._first_success(all_episodes)
+            if first:
+                verified = seal_success(experiment, first, manifest)
+                task_status(experiment, task, condition['label'], publish=True)
+                return verified
+            pauses = read_json(experiment.directory / 'pauses.json')
+            if pauses and pauses[-1]['end'] is None:
+                raise ValueError('Resume task development before running a new attempt')
+            if definition['development_started_epoch'] is None:
+                definition['development_started_epoch'] = time.time()
+                write_json(definition_file, definition)
+
+        previous = [row for row in all_episodes if row['phase'] == phase and row['layout_id'] == layout]
+        if phase == 'test':
+            if any(row['evaluation_started'] for row in previous):
+                raise ValueError('This formal layout already started evaluation')
+            if len(previous) > spec['max_unscored_retries']:
+                raise ValueError('This formal layout has exhausted its pre-evaluation retry budget')
+        gpu = gpu_preflight(directory)
+        attempt = f'episodes/{phase}/{layout}/attempt_{len(previous):03}'
+        folder = experiment.directory / attempt
+        folder.mkdir(parents=True, exist_ok=False)
+        started = time.monotonic()
+        episode = dict(schema_version=records.RECORD_SCHEMA_VERSION, run=attempt, phase=phase,
+                       status='running', layout_id=layout, evaluation_started=False,
+                       started_epoch=time.time(), definition_sha256=sha256(definition_file),
+                       source_hashes=manifest['sources'], policy=condition, gpu=gpu)
+        episode_file = folder / 'episode.json'
+        write_json(episode_file, episode)
+        write_json(folder / 'source_manifest.json', {
+            'task': task, 'layout': layout, 'split': 'dev' if phase == 'development' else 'test',
+            'backend': condition['backend'], 'robot': condition['robot'], 'seed': condition['seed'],
+            'motion_policy': condition['legacy_motion_policy'] or condition['tcp_motion_policy'],
+            'budget_sim_s': deadline, 'original_timeout_sim_s': deadline, 'recovery_budget_sim_s': deadline,
+            'max_attempts': condition['max_grasp_attempts'], 'files': manifest['sources'],
+            'source_snapshot': str(directory / 'source_snapshot'), 'layouts_sha256': manifest['layouts_sha256'],
+            'model': condition['model'], 'gpu': gpu,
+        })
+
+        def on_running():
+            episode.update(evaluation_started=True, evaluation_started_epoch=time.time())
+            write_json(episode_file, episode)
+
+        try:
+            launch(folder, directory, condition, layout, deadline, definition['qualification'], on_running)
+            try:
+                archive_depths(folder)
+                episode.update(archive_episode(folder, task, deadline))
+                verify_preparation(directory)
+                if sha256(definition_file) != episode['definition_sha256']:
+                    raise ValueError('Experiment definition changed during execution')
+            except (OSError, ValueError, KeyError) as exc:
+                episode.update(status='infrastructure_error', failure_category='evidence_archive', reason=str(exc))
+                raise
+        except (Exception, KeyboardInterrupt) as exc:
+            if episode['status'] == 'running':
+                category = 'interrupted' if episode['evaluation_started'] else 'infrastructure_before_start'
+                episode.update(status='infrastructure_error', failure_category=category, reason=str(exc))
+            raise
+        finally:
+            episode.update(finished_epoch=time.time(), wall_s=time.monotonic() - started)
+            write_json(episode_file, episode)
+            if phase == 'development' and records.is_successful(episode):
+                seal_success(experiment, episode, manifest)
+            task_status(experiment, task, condition['label'], publish=True)
+
+        return episode['score']
+
+
+def main(task=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('operation', choices=['prepare', 'develop', 'run', 'status', 'preflight'])
-    parser.add_argument('--task', choices=[t for t, _, _ in TASKS])
+    parser.add_argument('operation', choices=['prepare', 'develop', 'run', 'status', 'preflight',
+                                               'pause', 'resume', 'interrupt'])
+    if task is None:
+        parser.add_argument('--task', choices=TASK_IDS)
     parser.add_argument('--index', type=int)
-    parser.add_argument('--study', type=Path, default=STUDY,
-                        help='Independent output directory for this agent and experiment')
-    parser.add_argument('--qualification', type=Path, default=QUALIFICATION,
-                        help='Optional motion qualification generated in the reproducer environment')
+    parser.add_argument('--study', type=Path, default=DEFAULT_STUDY)
+    parser.add_argument('--qualification', type=Path)
+    parser.add_argument('--model')
+    parser.add_argument('--reason')
     args = parser.parse_args()
-    STUDY = args.study.resolve()
-    QUALIFICATION = args.qualification.resolve() if args.qualification else None
-    if args.operation == 'prepare': result = prepare()
-    elif args.operation == 'preflight': result = gpu_preflight()
-    elif args.operation == 'status': result = status()
-    elif args.operation == 'develop':
-        if args.task is None: parser.error('develop needs --task')
-        result = develop(args.task)
+    task = task or args.task
+    directory = args.study.resolve()
+    if not directory.is_relative_to(ROOT) or directory == ROOT:
+        parser.error('--study must name an independent output directory inside the project')
+    if args.operation == 'prepare':
+        prepare(directory, args.model, args.qualification)
+    if args.operation in {'prepare', 'status'}:
+        result = {name: task_status(Experiment(directory / name, ROOT), name, label)
+                  for name, label, _ in TASKS if task in (None, name)}
+    elif args.operation == 'preflight':
+        result = gpu_preflight(directory)
     else:
-        if args.task is None or args.index is None: parser.error('run needs --task and --index')
-        result = run(args.task, args.index)
-    if result is not None: print(json.dumps(result, ensure_ascii=False))
+        if not task:
+            parser.error(f'{args.operation} needs --task')
+        if args.operation == 'run' and (args.index is None or not 0 <= args.index < TEST_COUNT):
+            parser.error(f'run needs a test index from 0 to {TEST_COUNT - 1}')
+        if args.operation in {'develop', 'run'}:
+            result = run(directory, task, 'test' if args.operation == 'run' else 'development', args.index)
+        else:
+            experiment = Experiment(directory / task, ROOT)
+            if args.operation == 'pause':
+                if read_json(experiment.directory / 'experiment.json')['development_started_epoch'] is None:
+                    parser.error('Development has not started')
+                experiment.pause_development(args.reason or '')
+            elif args.operation == 'resume':
+                experiment.resume_development()
+            else:
+                if args.index is not None and not 0 <= args.index < TEST_COUNT:
+                    parser.error(f'Expected a test index from 0 to {TEST_COUNT - 1}')
+                phase, layout = ('development', 'dev_0') if args.index is None else ('test', f'test_{args.index:03}')
+                experiment.record_interruption(phase, layout, args.reason or '')
+            result = task_status(experiment, task, next(label for name, label, _ in TASKS if name == task))
+    print(json.dumps(result, ensure_ascii=False), flush=True)
 
 
 if __name__ == '__main__':
