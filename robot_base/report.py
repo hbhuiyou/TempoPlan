@@ -13,6 +13,7 @@ DEFAULT_CATEGORY_LABELS = {
     "execution_error": "动作执行错误",
     "infrastructure_before_start": "评价前基础设施失败",
     "infrastructure_after_start": "评价后基础设施中断",
+    "evidence_archive": "证据归档失败",
     "interrupted": "评价后中断",
     "unclassified": "未分类失败",
 }
@@ -96,6 +97,9 @@ def render_task_report(*, task_id, label, summary, episodes, definition=None,
     after_start = sum(row.get("failure_category") == "infrastructure_after_start" for row in tests)
     if after_start:
         retry_row += f"（另评价后基础设施失败 {after_start} 次）"
+    archive_failures = sum(row.get("failure_category") == "evidence_archive" for row in tests)
+    if archive_failures:
+        retry_row += f"（另证据归档失败 {archive_failures} 次）"
     retry_row += "；均不计分，需按声明上限重跑 |"
     sim = summary.get("test_sim_s")
     sim_text = (f"{sim:.2f} 秒（{summary.get('test_sim_measured_attempts', 0)} 轮实测）"
@@ -147,8 +151,8 @@ def write_task_report(experiment, *, task_id, label, filename="REPORT.md",
                       summary=None, episodes=None, **kwargs):
     """Render the task ledger from one experiment snapshot and write it beside the episodes."""
     definition = json.loads((experiment.directory / "experiment.json").read_text(encoding="utf-8"))
-    summary = experiment.summary() if summary is None else summary
     episodes = experiment.episodes() if episodes is None else episodes
+    summary = experiment.summary(episodes=episodes) if summary is None else summary
     text = render_task_report(task_id=task_id, label=label, summary=summary,
                               episodes=episodes, definition=definition, **kwargs)
     path = Path(experiment.directory) / filename

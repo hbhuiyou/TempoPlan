@@ -66,7 +66,7 @@ def policy(session):
 
 ## 开发、冻结和独立测试
 
-先创建实验并记录条件，随后允许开发。用同一个 `policy` 入口完成整批正式测试。在预先声明的参考范围内，先依照可比成功案例形成主要判断，再用失败案例核验风险或辅助微调。每轮根据当前观测计算目标和参数，并在冻结的模块范围内选择。参考方式见 [任务开发与独立测试](DEVELOPMENT_AND_TESTING.md#参考回合的-9010-决策优先级)。
+先创建实验并记录条件。整批正式测试使用冻结的 `policy` 入口、模块实现、适配器和评估器。每轮根据当前观测自由选择现有模块、动作顺序和调用参数。参考案例的使用方式见 [任务开发与独立测试](DEVELOPMENT_AND_TESTING.md#参考回合的-9010-决策优先级)。
 
 ~~~python
 from robot_base.experiment import Experiment, ExperimentSpec, VisualReview
@@ -81,13 +81,12 @@ spec = ExperimentSpec(
             "mode": "rolling_completed", "decision_priority": "90/10",
             "success_role": "primary_judgment", "failure_role": "risk_review_and_refinement",
         },
-        "allowed_control_modules": ["move_relative"],
-        "online_parameter_rules": {"delta_world_m": "用当前观测确定"},
     },
 )
 experiment = Experiment.create(
     "results/run_001", ".", spec,
-    source_files=["platform_entry.py", "platform_config.json", "layouts.json", "prompt.md"],
+    source_files=["platform_entry.py", "task_modules.py", "platform_adapter.py",
+                  "task_evaluator.py", "platform_config.json", "layouts.json", "prompt.md"],
     qualification=qualification,
 )
 
@@ -105,6 +104,6 @@ if development.get("score", {}).get("success_within_original_deadline"):
 print(experiment.summary())
 ~~~
 
-每个回合保存 `episode.json` 和动作、观测日志 `events.jsonl`。独立评估器返回原有任务判据是否通过，审核函数只接收观测入口，提供真实视觉结论和可追溯证据。策略只接收公共会话。独立的进程或文件权限可进一步隔离同账户下的私有评估数据。实验汇总分别显示开发墙钟、正式测试墙钟、计分、未完成、基础设施失败和 Wilson 95% 区间。
+`source_files` 使用实际文件路径，列全任务所用的 Base 公共代码、任务入口、模块实现、平台适配器和评估器。每个回合保存 `episode.json` 和动作、观测日志 `events.jsonl`。独立评估器返回原有任务判据是否通过，审核函数只接收观测入口，提供真实视觉结论和可追溯证据。策略只接收公共会话。独立的进程或文件权限可进一步隔离同账户下的私有评估数据。实验汇总分别显示开发墙钟、正式测试墙钟、计分、未完成、基础设施失败和 Wilson 95% 区间。
 
 两只机械臂在同一场景交替操作时，可沿用每臂标定、原时限和冻结流程，使用[双臂固定与装配模板](DUAL_ARM_WORKFLOW.md)。

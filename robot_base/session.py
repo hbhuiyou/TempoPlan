@@ -151,9 +151,12 @@ class RobotSession:
         commands = []
         for action in actions:
             parameters = deepcopy(action.parameters)
-            signature(self._actions[action.name]).bind(**parameters)
-            commands.append(Action(action.name, parameters))
-        closing = sum(action.name == "close_gripper" for action in commands)
+            command_signature = signature(self._actions[action.name])
+            command_signature.bind(**parameters)
+            gripper_budget = (action.name in {"open_gripper", "close_gripper"}
+                              and "remaining_sim_s" in command_signature.parameters)
+            commands.append((Action(action.name, parameters), gripper_budget))
+        closing = sum(action.name == "close_gripper" for action in actions)
         if closing > 1:
             raise ValueError("Review a new observation before issuing another grasp attempt")
         if self._max_grasp_attempts is not None and self._closed_count + closing > self._max_grasp_attempts:
@@ -164,17 +167,17 @@ class RobotSession:
         self._measurement = None
 
         results = []
-        for command in commands:
+        for command, gripper_budget in commands:
             if command.name == "close_gripper":
                 self._closed_count += 1
-            report = self._execute(command, measurement_id)
+            report = self._execute(command, measurement_id, gripper_budget=gripper_budget)
             results.append(report)
             if not report["success"]:
                 self.action_failed = True
                 break
         return results
 
-    def _execute(self, action, measurement_id):
+    def _execute(self, action, measurement_id, *, gripper_budget):
         started = start_pose = None
         details = {}
         status, reason = "completed", None
@@ -188,13 +191,8 @@ class RobotSession:
             else:
                 parameters = deepcopy(action.parameters)
                 method = self._actions[action.name]
-                if action.name in {"open_gripper", "close_gripper"} and self._deadline_sim_s is not None:
-                    try:
-                        accepts_budget = "remaining_sim_s" in signature(method).parameters
-                    except (TypeError, ValueError):
-                        accepts_budget = False
-                    if accepts_budget:
-                        parameters.setdefault("remaining_sim_s", max(0., self._deadline_sim_s - started))
+                if gripper_budget and self._deadline_sim_s is not None:
+                    parameters["remaining_sim_s"] = self._deadline_sim_s - started
                 details = method(**parameters)
                 if details.get("settled") is False:
                     status, reason = "unsettled", details["settling_stop_reason"]

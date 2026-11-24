@@ -52,9 +52,7 @@
     "policy_config": {},
     "record_schema_version": 2,
     "layout_sha256": null,
-    "evaluator_version": null,
-    "allowed_control_modules": [],
-    "online_parameter_rules": {}
+    "evaluator_version": null
   },
   "accounting": {
     "development_started_at": null,

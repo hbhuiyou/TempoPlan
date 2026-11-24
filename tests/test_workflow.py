@@ -129,9 +129,10 @@ class SessionTests(unittest.TestCase):
         arm = ContinuousController(platform, TOOL, gripper=platform)
         session = RobotSession(arm, platform, deadline_sim_s=.05, allow_gripper=True)
         obs = session.observe()
-        result = session.execute(Action("close_gripper", {}), measurement_id=obs["measurement_id"])
+        result = session.execute(Action("close_gripper", {"remaining_sim_s": 1.}),
+                                 measurement_id=obs["measurement_id"])
         self.assertTrue(result["success"])
-        self.assertLessEqual(platform.seen, .05)
+        self.assertAlmostEqual(platform.seen, .05)
 
     def test_optional_force_contact_and_posture_have_explicit_contracts(self):
         self.assertFalse(self.session.capabilities()["contact_sensing"])
@@ -260,7 +261,7 @@ class ExperimentTests(unittest.TestCase):
             orientation_tolerance_rad=.02, gripper=True,
         )
         spec = ExperimentSpec(("practice",), ("formal_a", "formal_b"), .5, .5, "goal_verified",
-                              {"model": "test-model", "policy": "frozen"}, max_infrastructure_retries=1,
+                              {"model": "test-model", "policy": "frozen"},
                               policy_config={"seed": 1}, require_gripper=True)
         self.experiment = Experiment.create(self.root / "run", self.root, spec,
                                             source_files=[self.source], qualification=self.qualification)
@@ -404,13 +405,32 @@ class ExperimentTests(unittest.TestCase):
             return original(path)
 
         with patch.object(module, "sha256", side_effect=flaky):
-            with self.assertRaisesRegex(RuntimeError, "Event log could not be archived"):
+            with self.assertRaisesRegex(RuntimeError, "cannot hash event log"):
                 self.run_episode("development", "practice")
         episode = self.experiment.episodes()[-1]
         self.assertEqual(episode["status"], "infrastructure_error")
         self.assertEqual(episode["failure_category"], "evidence_archive")
         self.assertNotEqual(episode["status"], "running")
         self.assertNotIn("events_sha256", episode)
+        self.assertNotIn("score", episode)
+
+    def test_missing_event_log_is_unscored_and_can_be_retried(self):
+        self.run_episode("development", "practice")
+        original_review = self.review
+
+        def remove_log(observe):
+            review = original_review(observe)
+            Path(review.evidence[0]).with_name("events.jsonl").unlink()
+            return review
+
+        self.review = remove_log
+        with self.assertRaisesRegex(RuntimeError, "events.jsonl"):
+            self.run_episode("test", "formal_a")
+        self.assertEqual(self.experiment.summary()["scored_tests"], 0)
+        attempt = next(row for row in self.experiment.episodes() if row["layout_id"] == "formal_a")
+        self.assertEqual(attempt["failure_category"], "evidence_archive")
+        self.review = original_review
+        self.assertTrue(self.run_episode("test", "formal_a")["score"]["success_within_original_deadline"])
 
     def test_policy_config_is_part_of_the_frozen_identity(self):
         from robot_base.experiment import _policy_identity
@@ -431,18 +451,30 @@ class ExperimentTests(unittest.TestCase):
         with self.assertWarns(DeprecationWarning):
             mapped = ExperimentSpec.from_definition(legacy)
         self.assertEqual(mapped.max_unscored_retries, 2)
+        with self.assertWarns(DeprecationWarning):
+            zero = ExperimentSpec.from_definition({**legacy, "max_infrastructure_retries": 0})
+        self.assertEqual(zero.max_unscored_retries, 0)
+        direct = ExperimentSpec(("dev",), ("test",), 1., 1., "ok", {"model": "test"},
+                                max_infrastructure_retries=1)
+        self.assertEqual(direct.to_definition()["max_unscored_retries"], 1)
         ignored = ExperimentSpec.from_definition({**legacy, "max_unscored_retries": 7})
         self.assertEqual(ignored.max_unscored_retries, 7)
 
-    def test_policy_effective_config_must_match_the_declaration(self):
-        self.run_episode("development", "practice")
+    def test_frozen_policy_can_choose_different_online_parameters(self):
+        distance = .01
 
         def policy(session):
-            pass
+            observation = session.observe()
+            self.last_action = session.execute(Action("move_relative", {
+                "delta_world_m": [distance, 0., 0.], "motion_context": "empty",
+            }), measurement_id=observation["measurement_id"])
 
-        policy.effective_config = lambda: {"seed": 2}
-        with self.assertRaisesRegex(ValueError, "effective config"):
-            self.run_episode("test", "formal_a", policy=policy)
+        policy.effective_config = lambda: {"distance": distance}
+        self.run_episode("development", "practice", policy=policy)
+        distance = .02
+        result = self.run_episode("test", "formal_a", policy=policy)
+        self.assertTrue(result["score"]["success_within_original_deadline"])
+        self.assertEqual(self.last_action["requested"]["delta_world_m"], [.02, 0., 0.])
 
     def test_legacy_error_with_success_score_is_failed_in_summary_and_detail(self):
         self.run_episode("development", "practice")

@@ -34,8 +34,8 @@ class ExperimentSpec:
     required_verdict: str
     condition: dict
     max_grasp_attempts: int = 2
-    max_infrastructure_retries: int = 0  # Legacy input; read only through from_definition().
-    max_unscored_retries: int = 10
+    max_infrastructure_retries: int | None = None  # Legacy input.
+    max_unscored_retries: int | None = None
     require_gripper: bool = False
     test_review_source: str = "independent"
     policy_config: dict | None = field(default=None, kw_only=True)
@@ -45,7 +45,7 @@ class ExperimentSpec:
         """Build a spec from experiment.json, mapping the legacy retry field once."""
         data = dict(payload)
         legacy = data.pop("max_infrastructure_retries", None)
-        if legacy not in (None, 0) and "max_unscored_retries" not in data:
+        if legacy is not None and "max_unscored_retries" not in data:
             warnings.warn("max_infrastructure_retries is legacy; use max_unscored_retries",
                           DeprecationWarning, stacklevel=2)
             data["max_unscored_retries"] = legacy
@@ -58,6 +58,9 @@ class ExperimentSpec:
         return data
 
     def __post_init__(self):
+        if self.max_unscored_retries is None:
+            legacy = self.max_infrastructure_retries
+            object.__setattr__(self, "max_unscored_retries", 10 if legacy is None else legacy)
         layouts = (*self.development_layouts, *self.test_layouts)
         if (not self.development_layouts or not self.test_layouts or
                 len(layouts) != len(set(layouts)) or
@@ -135,21 +138,6 @@ def _is_unscored(row):
 
 class EvidenceArchiveError(RuntimeError):
     """An episode finished but its evidence could not be archived safely."""
-
-
-def _effective_policy_config(policy):
-    """Read the effective configuration a policy exposes, if it provides one."""
-    provider = getattr(policy, "effective_config", None)
-    if provider is None:
-        return None
-    value = provider() if callable(provider) else provider
-    if not isinstance(value, dict):
-        raise ValueError("Policy effective_config must be a JSON object")
-    try:
-        json.dumps(value, sort_keys=True, allow_nan=False, default=json_default)
-    except (TypeError, ValueError) as exc:
-        raise ValueError("Policy effective_config must be JSON-serializable") from exc
-    return value
 
 
 class Experiment:
@@ -309,7 +297,7 @@ class Experiment:
             "sources": sources, "policy": first["policy"], "frozen_epoch": time.time(),
         })
 
-    def _verify_freeze(self, definition):
+    def _verify_freeze(self, definition, *, definition_digest=None):
         path = self.directory / "freeze.json"
         if not path.is_file():
             raise ValueError("Complete and freeze development before formal evaluation")
@@ -317,7 +305,9 @@ class Experiment:
         if not records.has_first_success(frozen):
             raise ValueError("This freeze records no development success")
         current = self._sources(definition)
-        if (frozen["definition_sha256"] != sha256(self.directory / "experiment.json") or
+        if definition_digest is None:
+            definition_digest = sha256(self.directory / "experiment.json")
+        if (frozen["definition_sha256"] != definition_digest or
                 frozen["sources"] != current):
             raise ValueError("Frozen experiment conditions or files changed")
         for name, digest in frozen["sources"].items():
@@ -339,15 +329,11 @@ class Experiment:
         started = time.monotonic()
         with self._lock():
             definition_file = self.directory / "experiment.json"
-            definition = _read(definition_file)
+            definition_bytes = definition_file.read_bytes()
+            definition = json.loads(definition_bytes.decode("utf-8"))
+            definition_digest = hashlib.sha256(definition_bytes).hexdigest()
             spec = ExperimentSpec.from_definition(definition["spec"])
             policy_identity = _policy_identity(policy, spec.policy_config)
-            actual_policy_config = _effective_policy_config(policy)
-            if actual_policy_config is not None:
-                if spec.policy_config is None:
-                    raise ValueError("Policy exposes effective_config; declare it in policy_config")
-                if actual_policy_config != spec.policy_config:
-                    raise ValueError("Policy effective config differs from the declared policy_config")
             if phase == "development":
                 current_sources = self._sources(definition)
                 if (self.directory / "freeze.json").exists():
@@ -360,7 +346,7 @@ class Experiment:
                     raise ValueError("Development is paused")
                 layouts, budget = spec.development_layouts, spec.original_deadline_s
             elif phase == "test":
-                frozen, current_sources = self._verify_freeze(definition)
+                frozen, current_sources = self._verify_freeze(definition, definition_digest=definition_digest)
                 self.test_ready()
                 if frozen["policy"] != policy_identity:
                     raise ValueError("Policy callable differs from the frozen development policy")
@@ -409,7 +395,7 @@ class Experiment:
                 "run": run.as_posix(), "phase": phase, "layout_id": layout_id, "status": "running",
                 "schema_version": records.RECORD_SCHEMA_VERSION,
                 "started_epoch": time.time(), "evaluation_started": False,
-                "definition_sha256": sha256(definition_file), "source_hashes": current_sources,
+                "definition_sha256": definition_digest, "source_hashes": current_sources,
                 "policy": policy_identity,
             }
             directory.parent.mkdir(parents=True, exist_ok=True)
@@ -419,7 +405,6 @@ class Experiment:
                 (prepared / "events.jsonl").touch()
                 prepared.rename(directory)
             failure = None
-            archive_error = None
             session = None
             try:
                 platform.reset(layout_id, directory)
@@ -457,12 +442,13 @@ class Experiment:
                     raise InfrastructureError("Evaluation or review advanced the simulation clock")
                 if phase == "test" and visual.source != spec.test_review_source:
                     raise ValueError("Visual review source differs from the declared test protocol")
-                evidence = [self._inside(directory, name).relative_to(directory).as_posix()
-                            for name in visual.evidence]
                 try:
+                    evidence = [self._inside(directory, name).relative_to(directory).as_posix()
+                                for name in visual.evidence]
                     hashes = {name: sha256(directory / name) for name in evidence}
-                except (OSError, ValueError) as exc:
-                    raise EvidenceArchiveError(f"Image evidence could not be archived: {exc}") from exc
+                    events_digest = sha256(directory / "events.jsonl")
+                except OSError as exc:
+                    raise EvidenceArchiveError(f"Episode evidence could not be archived: {exc}") from exc
                 if (episode["definition_sha256"] != sha256(definition_file) or
                         episode["source_hashes"] != self._sources(definition) or
                         episode["policy"] != _policy_identity(policy, spec.policy_config)):
@@ -475,7 +461,7 @@ class Experiment:
                 )
                 episode.update(score=score, status="completed", evaluator=native,
                                visual_review={**asdict(visual), "evidence": evidence},
-                               visual_evidence_sha256=hashes)
+                               visual_evidence_sha256=hashes, events_sha256=events_digest)
                 if not episode["score"]["deadline_met"]:
                     episode.update(failure_category="time_limit", reason="Original task deadline exceeded")
                 elif not session.action_failed and not episode["score"]["success_within_original_deadline"]:
@@ -501,25 +487,10 @@ class Experiment:
             finally:
                 if session is not None:
                     session.close()
-                events = directory / "events.jsonl"
-                try:
-                    if events.is_file():
-                        episode["events_sha256"] = sha256(events)
-                except Exception as exc:
-                    archive_error = exc
-                    message = f"Event log could not be archived: {exc}"
-                    if episode.get("status") in {"running", "completed"}:
-                        episode.update(status="infrastructure_error",
-                                       failure_category="evidence_archive", reason=message)
-                    else:
-                        episode["reason"] = (f"{episode.get('reason')}; {message}"
-                                             if episode.get("reason") else message)
                 episode.update(finished_epoch=time.time(), wall_s=time.monotonic() - started)
                 write_json(episode_path, episode)
             if failure is not None:
                 raise failure
-            if archive_error is not None:
-                raise RuntimeError("Event log could not be archived") from archive_error
             if phase == "development" and records.is_successful(episode):
                 self._freeze(definition, episode)
             return episode

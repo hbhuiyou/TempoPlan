@@ -38,6 +38,12 @@ class ContinuousController:
                 raise ValueError("Control period and speed limits must be positive and finite")
         self.adapter = adapter
         self.gripper = gripper
+        self._gripper_accepts_budget = False
+        if gripper is not None:
+            try:
+                self._gripper_accepts_budget = "remaining_sim_s" in signature(gripper.set_gripper).parameters
+            except (TypeError, ValueError):
+                pass
         self._before_step = None
         self.dt = adapter.dt
         self.tool = {
@@ -124,14 +130,10 @@ class ContinuousController:
     def _set_gripper(self, *, closed, remaining_sim_s=None):
         if self.gripper is None:
             raise NotImplementedError("This adapter has no configured gripper")
-        parameters = {"closed": closed}
-        try:
-            accepts_budget = "remaining_sim_s" in signature(self.gripper.set_gripper).parameters
-        except (TypeError, ValueError):
-            accepts_budget = False
-        if accepts_budget:
-            parameters["remaining_sim_s"] = remaining_sim_s
-        self.gripper.set_gripper(**parameters)
+        if self._gripper_accepts_budget:
+            self.gripper.set_gripper(closed=closed, remaining_sim_s=remaining_sim_s)
+        else:
+            self.gripper.set_gripper(closed=closed)
         return {"normalized_opening_per_joint": list(self.adapter.read_state().gripper_opening)}
 
     def open_gripper(self, *, remaining_sim_s=None):

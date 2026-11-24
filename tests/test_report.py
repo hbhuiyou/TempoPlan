@@ -64,6 +64,14 @@ class TaskReportTests(unittest.TestCase):
         self.assertIn("| 仿真物理时间 | 未测 |", text)
         self.assertIn("| 测试端到端墙钟 | 未测 |", text)
 
+    def test_report_counts_evidence_archive_failures(self):
+        archive_failure = {"phase": "test", "status": "infrastructure_error",
+                           "evaluation_started": True, "failure_category": "evidence_archive"}
+        text = render_task_report(task_id="pick_up_the_tube", label="抓取试管",
+                                  summary=SUMMARY, episodes=[*EPISODES, archive_failure])
+        self.assertIn("证据归档失败 1 次", text)
+        self.assertIn("1/2 成功 / 已评估", text)
+
     def test_extra_sections_and_labels_are_inserted(self):
         text = render(sections=[("控制器错误的逐轮细节", "示例说明。")],
                       reason_labels={"Original task deadline exceeded": "超过原任务时限"})
