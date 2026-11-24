@@ -82,10 +82,13 @@ class AlohaArmAdapter:
         self.target = pose.pos.copy(), rotation(pose.quat)
         self.data.ctrl[self.actuators] = np.clip(self.data.qpos[self.qpos], self.lower, self.upper)
 
-    def set_gripper(self, *, closed):
+    def set_gripper(self, *, closed, remaining_sim_s=None):
+        deadline = self.scene.sim_time_s() + remaining_sim_s if remaining_sim_s is not None else None
         self.data.ctrl[self.arm.gripper_id] = self.closed if closed else self.open
         # The closed action may settle on an object at an intermediate opening.
         for _ in range(40):
+            if deadline is not None and self.scene.sim_time_s() + self.dt > deadline + 1e-9:
+                raise MotionLimitError("Gripper would exceed the remaining simulation time")
             self.scene.advance()
         if not closed and min(self.read_state().gripper_opening) < .94:
             raise MotionLimitError(f"{self.arm.prefix} gripper failed to release to 94% opening")

@@ -12,14 +12,16 @@ from robot_base.io import sha256, write_json
 from robot_base.motion import MotionContract
 from robot_base.qualification import calibrate, verify_qualification
 from robot_base.session import Action
+from tasks.workflow import check_close_commands, open_frozen, report
 
-ROOT = Path(__file__).resolve().parents[1]
-RESULTS = ROOT / "results/screw_tighten/test_seed200_100"
+ROOT = Path(__file__).resolve().parents[2]
+RESULTS = ROOT / "results/base_autobio/screw_tighten"
 ARM_NAMES = ("cap_arm", "tube_arm")
 VERDICT = "cap_on_tube_released_withdrawn_stable"
 TOOL = dict(position_m=[.013, 0., -.0004], quaternion_wxyz=[1., 0., 0., 0.])
 MODULES = ("move_tcp_pose", "move_relative", "rotate_relative", "open_gripper", "close_gripper", "hold")
 TABLE_VIEWS = ("table_cam_front", "table_cam_left")
+CLOSE_LIMIT = 6
 
 
 def receive(path, observation):
@@ -47,6 +49,7 @@ class ScrewTightenPolicy:
         write_json(self.channel / "capabilities.json", capabilities)
         write_json(self.channel / "instruction.json", dict(instruction=self.platform.task.task_info["prefix"]))
         views = TABLE_VIEWS
+        close_commands = dict.fromkeys(ARM_NAMES, 0)
         index = 0
         while True:
             observation = session.observe(views)
@@ -61,8 +64,11 @@ class ScrewTightenPolicy:
             actions = [Action(row["name"], row.get("parameters", {})) for row in decision["actions"]]
             if any(action.name not in MODULES for action in actions):
                 raise ValueError("Action is outside the declared control modules")
-            results = session.execute_plan(actions, arm=decision["arm"],
+            arm = decision["arm"]
+            check_close_commands(actions, close_commands[arm], CLOSE_LIMIT)
+            results = session.execute_plan(actions, arm=arm,
                                            measurement_id=observation["measurement_id"])
+            close_commands[arm] += sum(row["action"] == "close_gripper" for row in results)
             write_json(self.channel / f"result_{index:03d}.json", results)
             print([(row["arm"], row["action"], row["success"], row["stop_reason"]) for row in results],
                   flush=True)
@@ -85,7 +91,8 @@ def source_files():
     return sorted(str(path.relative_to(ROOT)) for path in (ROOT / "robot_base").glob("*.py")) + [
         "platform_adapter/autobio.py", "platform_adapter/autobio_dual.py",
         "platform_adapter/autobio_screw_tighten.py",
-        "tasks/screw_tighten_console.py", "tasks/screw_tighten_prompt.md",
+        "tasks/screw_tighten/run.py", "tasks/screw_tighten/PROMPT.md", "tasks/workflow.py",
+        "AGENTS.md", "docs/AUTOBIO.md",
     ]
 
 
@@ -131,15 +138,20 @@ def main(argv=None):
     if args.test_count < 1 or args.test_seed_start < 20:
         parser.error("Test count must be positive and test seeds must start at 20 or above")
     run = directory / "run"
-    if args.phase in {"status", "reconcile"}:
+    if args.phase in {"status", "reconcile", "freeze"}:
         experiment = Experiment(run, ROOT)
         if args.phase == "reconcile":
             if not all((args.layout, args.interrupted_phase, args.reason)):
                 parser.error("Specify layout, interrupted phase and the interruption reason")
             experiment.record_interruption(args.interrupted_phase, args.layout, args.reason)
-        print(json.dumps(experiment.summary(), ensure_ascii=False, indent=2))
+        if args.phase == "freeze":
+            experiment.freeze()
+        print(json.dumps(report(experiment, "screw_tighten", "AutoBio 双臂拧紧离心管盖"),
+                         ensure_ascii=False, indent=2))
         return
 
+    layout = args.layout or ("dev_0" if args.phase != "test" else f"test_{args.test_seed_start}")
+    experiment = open_frozen(run, ROOT, layout) if args.phase == "test" else None
     from platform_adapter.autobio_screw_tighten import ScrewTightenAdapter
 
     wall_start = time.time()
@@ -149,7 +161,6 @@ def main(argv=None):
                                   endpoint_position_limit_m=.008)
         arms = {name: ContinuousController(adapter, TOOL, gripper=adapter, contract=contract)
                 for name, adapter in platform.arms.items()}
-        layout = args.layout or ("dev_0" if args.phase != "test" else f"test_{args.test_seed_start}")
         if args.phase == "inspect":
             platform.reset(layout, directory / "inspection")
             frames = platform.capture(platform.camera_views)
@@ -191,12 +202,13 @@ def main(argv=None):
         spec = ExperimentSpec(
             development_layouts=tuple(f"dev_{index}" for index in range(20)),
             test_layouts=tuple(f"test_{seed}" for seed in test_seeds),
-            original_deadline_s=platform.deadline, development_budget_s=platform.deadline,
-            required_verdict=VERDICT, require_gripper=True, max_grasp_attempts=6,
-            max_infrastructure_retries=1, test_review_source="self_reviewed",
+            original_deadline_s=platform.task_deadline_s(layout),
+            required_verdict=VERDICT, require_gripper=True,
+            max_unscored_retries=1, test_review_source="self_reviewed",
             condition=dict(
                 task="Screw on centrifuge tube cap", platform="AutoBio dual Aloha VX300s", model=args.model,
-                prompt_revision="screw_tighten_prompt.md", prompt_sha256=sha256(ROOT / "tasks/screw_tighten_prompt.md"),
+                prompt_revision="screw_tighten/PROMPT.md", prompt_sha256=sha256(ROOT / "tasks/screw_tighten/PROMPT.md"),
+                max_close_commands_per_arm=CLOSE_LIMIT,
                 evaluator_revision=identities["cap_arm"]["configuration"]["screw_tighten.py"],
                 case_reference=dict(mode="frozen_reference", decision_priority="90/10",
                                     success_role="primary_judgment", failure_role="risk_review_and_refinement"),
@@ -206,22 +218,16 @@ def main(argv=None):
                 episode_seed_protocol=seed_protocol,
             ),
         )
-        if args.phase == "test" or run.exists():
-            experiment = Experiment(run, ROOT)
-        else:
-            experiment = Experiment.create(run, ROOT, spec, source_files=source_files(),
-                                           qualification=qualifications)
+        if experiment is None:
+            experiment = Experiment(run, ROOT) if run.exists() else Experiment.create(
+                run, ROOT, spec, source_files=source_files(), qualification=qualifications)
         policy = ScrewTightenPolicy(platform)
-        if args.phase == "freeze":
-            experiment.freeze(policy=policy)
-            print(json.dumps(experiment.summary(), ensure_ascii=False, indent=2), flush=True)
-            return
         try:
             episode = experiment.run(args.phase, layout, arm=arms, identity=identities, platform=platform,
                                      policy=policy, review=policy.review)
             print(json.dumps(episode.get("score", episode.get("reason")), ensure_ascii=False), flush=True)
         finally:
-            write_json(run / "summary.json", experiment.summary())
+            report(experiment, "screw_tighten", "AutoBio 双臂拧紧离心管盖")
     finally:
         platform.close()
 

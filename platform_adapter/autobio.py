@@ -54,7 +54,7 @@ class AutoBioAdapter:
 
     def task_deadline_s(self, layout_id):
         """Read the platform's original task duration for this layout."""
-        return float(self.deadline)
+        return float(self.task.time_limit)
 
     def read_state(self):
         p = self.arm.get_site_pose(self.data)
@@ -62,8 +62,10 @@ class AutoBioAdapter:
         return ArmState(p.pos.copy(), p.quat.copy(),
                         float(np.max(np.abs(self.data.qvel[self.dofs])) / 3.14), (opening,))
 
-    def _physics(self):
-        if self.deadline is not None and self.data.time + self.task.dt > self.deadline + 1e-8:
+    def _physics(self, *, deadline=None):
+        next_time = self.data.time + self.task.dt
+        if ((self.deadline is not None and next_time > self.deadline + 1e-8)
+                or (deadline is not None and next_time > deadline + 1e-8)):
             raise MotionLimitError('episode simulation deadline')
         self.task.step()
         if not np.isfinite(self.data.qpos).all():
@@ -93,20 +95,21 @@ class AutoBioAdapter:
     def stop_motion(self):
         self.data.ctrl[list(self.arm.act_span)] = self.data.qpos[self.joints]
 
-    def set_gripper(self, *, closed):
-        self.set_gripper_opening(0.0 if closed else 1.0)
+    def set_gripper(self, *, closed, remaining_sim_s=None):
+        self.set_gripper_opening(0.0 if closed else 1.0, remaining_sim_s=remaining_sim_s)
 
-    def set_gripper_opening(self, opening):
+    def set_gripper_opening(self, opening, *, remaining_sim_s=None):
         if not 0 <= opening <= 1:
             raise ValueError('Normalized gripper opening must lie in [0,1]')
+        deadline = self.sim_time_s() + remaining_sim_s if remaining_sim_s is not None else None
         self.data.ctrl[self.arm.gripper_id] = 240 * (1 - opening)
         for _ in range(300):
-            self._physics()
+            self._physics(deadline=deadline)
         if opening == 1:
             for _ in range(450):
                 if self.read_state().gripper_opening[0] >= .98:
                     return
-                self._physics()
+                self._physics(deadline=deadline)
             raise MotionLimitError('Full gripper release did not reach measured 98% opening')
 
     def capture(self, views):

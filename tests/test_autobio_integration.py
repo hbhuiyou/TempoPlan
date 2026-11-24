@@ -57,7 +57,7 @@ class AutoBioIntegration(unittest.TestCase):
 
     def test_public_cad_chain_matches_known_fixture_angles(self):
         import mujoco
-        from tasks.thermal_geometry import lever
+        from tasks.thermal_open.geometry import lever
         from robot_base.geometry import rotation
         a = self.adapter
         scratch = mujoco.MjData(a.model)

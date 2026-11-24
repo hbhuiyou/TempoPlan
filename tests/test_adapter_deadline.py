@@ -11,7 +11,7 @@ class AutoBioDeadlineContract(unittest.TestCase):
     def test_single_arm_adapter_publishes_the_task_deadline(self):
         from platform_adapter.autobio import AutoBioAdapter
 
-        adapter = types.SimpleNamespace(deadline=22.5)
+        adapter = types.SimpleNamespace(deadline=None, task=types.SimpleNamespace(time_limit=22.5))
         self.assertEqual(AutoBioAdapter.task_deadline_s(adapter, "dev_0"), 22.5)
 
     def test_dual_arm_adapter_publishes_the_task_deadline(self):

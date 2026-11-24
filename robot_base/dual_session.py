@@ -1,22 +1,25 @@
-"""Two arm controllers over one observation stream and simulation clock."""
+"""Two named arm controllers sharing one observation stream and clock."""
 from .session import RobotSession
 
 
 class DualRobotSession(RobotSession):
-    """Select an arm for each command while the adapter holds the other arm."""
+    """Execute one arm's plan while the scene adapter holds the other arm."""
 
-    def __init__(self, arms, observer, *, allow_gripper, max_grasp_attempts=2,
-                 deadline_sim_s=None, record=None):
-        if len(arms) != 2 or arms.keys() != allow_gripper.keys():
-            raise ValueError("Declare two distinct arms and both gripper permissions")
-        primary = next(iter(arms))
-        super().__init__(arms[primary], observer, record=record)
+    def __init__(self, arms, observer, *, allow_gripper, deadline_sim_s=None, record=None):
+        if (len(arms) != 2 or arms.keys() != allow_gripper.keys() or
+                any(not isinstance(name, str) or not name.strip() for name in arms)):
+            raise ValueError("Declare two named arms and both gripper permissions")
+        controllers = tuple(arms.values())
+        if controllers[0].adapter is controllers[1].adapter:
+            raise ValueError("Each arm needs its own arm adapter")
+        super().__init__(controllers[0], observer, deadline_sim_s=deadline_sim_s, record=record)
         self._arms = {
             name: RobotSession(
-                arm, observer, allow_gripper=allow_gripper[name], record=self._arm_record(name),
-                max_grasp_attempts=max_grasp_attempts, deadline_sim_s=deadline_sim_s,
+                controller, observer, allow_gripper=allow_gripper[name],
+                deadline_sim_s=deadline_sim_s,
+                record=self._arm_record(name),
             )
-            for name, arm in arms.items()
+            for name, controller in arms.items()
         }
 
     def _arm_record(self, name):
@@ -24,14 +27,22 @@ class DualRobotSession(RobotSession):
             self._emit({**event, "arm": name})
         return record
 
+    def _emit(self, event):
+        if event["event"] == "observation":
+            event["arms"] = event.pop("tcp_pose")
+        super()._emit(event)
+
     def _pose(self):
-        return {
-            name: {
-                **session._pose(),
-                "gripper_opening": list(session._arm.adapter.read_state().gripper_opening),
+        poses = {}
+        for name, session in self._arms.items():
+            state = session._arm.adapter.read_state()
+            position, orientation = session._arm.tcp_pose_from_state(state)
+            poses[name] = {
+                "position_world_m": position,
+                "quaternion_wxyz": orientation,
+                "gripper_opening": list(state.gripper_opening),
             }
-            for name, session in self._arms.items()
-        }
+        return poses
 
     def capabilities(self):
         return {
@@ -39,6 +50,10 @@ class DualRobotSession(RobotSession):
             "camera_views": list(self._observer.camera_views),
             "execution": "one_arm_at_a_time_shared_clock",
         }
+
+    @property
+    def grasp_attempts(self):
+        return sum(session.grasp_attempts for session in self._arms.values())
 
     def observe(self, views=()):
         observation = super().observe(views)
@@ -53,20 +68,18 @@ class DualRobotSession(RobotSession):
             raise RuntimeError("This episode cannot execute further actions")
         if arm not in self._arms:
             raise ValueError(f"Unknown arm: {arm}")
-        timestamp = self._time()
-        if not self._measurement or (measurement_id, timestamp) != self._measurement:
+        if (measurement_id, self._time()) != self._measurement:
             raise ValueError("A current, unused measurement_id is required for either arm")
         session = self._arms[arm]
         session._measurement = self._measurement
         try:
             reports = session.execute_plan(actions, measurement_id=measurement_id)
-            self._measurement = None
             return [{**report, "arm": arm} for report in reports]
         finally:
+            if session._measurement is None:
+                self._measurement = None
             session._measurement = None
             self.action_failed = session.action_failed
-            if self.action_failed:
-                self._measurement = None
 
     def close(self):
         super().close()

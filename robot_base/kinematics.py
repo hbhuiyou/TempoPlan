@@ -11,12 +11,17 @@ def jacobian_at_point(jacobian, displacement_from_reference):
     return result
 
 
-def analyze_jacobian(jacobian, joints, limits):
+def _validated(jacobian, joints, limits):
     j, q, bounds = [np.asarray(v, float) for v in (jacobian, joints, limits)]
     if j.ndim != 2 or j.shape[0] != 6 or j.shape[1] != len(q) or bounds.shape != (len(q), 2):
         raise ValueError('Expected 6-by-N Jacobian, N joints and N-by-2 limits')
+    return j, q, bounds
+
+
+def analyze_jacobian(jacobian, joints, limits):
+    j, q, bounds = _validated(jacobian, joints, limits)
     sv = np.linalg.svd(j, compute_uv=False)
-    rank = int(np.linalg.matrix_rank(j, tol=1e-4))
+    rank = int(np.sum(sv > 1e-4))
     return {'arm_dof': len(q), 'jacobian_shape': list(j.shape),
             'jacobian_singular_values': sv.tolist(), 'rank_at_1e_minus_4': rank,
             'instantaneous_nullity': len(q)-rank,
@@ -27,8 +32,7 @@ def analyze_jacobian(jacobian, joints, limits):
 
 
 def limit_avoidance_velocity(jacobian, joints, limits, maximum_speed=.8):
-    j, q, bounds = [np.asarray(v, float) for v in (jacobian, joints, limits)]
-    analyze_jacobian(j,q,bounds)
+    j, q, bounds = _validated(jacobian, joints, limits)
     half = (bounds[:,1]-bounds[:,0])/2
     if np.any(half <= 0): raise ValueError('Invalid joint range')
     normalized = (q-bounds.mean(axis=1))/half

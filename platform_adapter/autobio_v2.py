@@ -13,9 +13,9 @@ class AutoBioV2Adapter(AutoBioAdapter):
         # Development uses exactly the original deadline as well.
         self.deadline = float(self.task.time_limit)
 
-    def set_gripper_opening(self, opening):
+    def set_gripper_opening(self, opening, *, remaining_sim_s=None):
         start = self.sim_time_s()
-        super().set_gripper_opening(opening)
+        super().set_gripper_opening(opening, remaining_sim_s=remaining_sim_s)
         current = self.read_state().gripper_opening[0]
         self.last_gripper_completion = dict(
             requested_opening=opening, measured_opening=current,
@@ -25,8 +25,8 @@ class AutoBioV2Adapter(AutoBioAdapter):
 
 
 class AutoBioV2Controller(AutoBioController):
-    def _set_gripper(self, *, closed):
-        result = super()._set_gripper(closed=closed)
+    def _set_gripper(self, *, closed, remaining_sim_s=None):
+        result = super()._set_gripper(closed=closed, remaining_sim_s=remaining_sim_s)
         result.update(self.adapter.last_gripper_completion or {})
         return result
 

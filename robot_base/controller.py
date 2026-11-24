@@ -55,7 +55,11 @@ class ContinuousController:
 
     def read_tcp_pose(self):
         """Read the measured tool center point in the world frame."""
-        position, orientation = self._tcp(self.adapter.read_state())
+        return self.tcp_pose_from_state(self.adapter.read_state())
+
+    def tcp_pose_from_state(self, state):
+        """Return the TCP pose carried by one already-read adapter state."""
+        position, orientation = self._tcp(state)
         return position.tolist(), quaternion(orientation)
 
     def capabilities(self):
@@ -116,19 +120,19 @@ class ContinuousController:
         return {"hold_s": ticks * self.dt, "steps": ticks,
                 "maximum_position_error_m": max_error, "maximum_orientation_error_rad": max_angle_error}
 
-    def _set_gripper(self, *, closed):
+    def _set_gripper(self, *, closed, remaining_sim_s=None):
         if self.gripper is None:
             raise NotImplementedError("This adapter has no configured gripper")
-        self.gripper.set_gripper(closed=closed)
+        self.gripper.set_gripper(closed=closed, remaining_sim_s=remaining_sim_s)
         return {"normalized_opening_per_joint": list(self.adapter.read_state().gripper_opening)}
 
-    def open_gripper(self):
+    def open_gripper(self, *, remaining_sim_s=None):
         """Open the gripper and report its measured opening."""
-        return self._set_gripper(closed=False)
+        return self._set_gripper(closed=False, remaining_sim_s=remaining_sim_s)
 
-    def close_gripper(self):
+    def close_gripper(self, *, remaining_sim_s=None):
         """Close the gripper and report its measured opening."""
-        return self._set_gripper(closed=True)
+        return self._set_gripper(closed=True, remaining_sim_s=remaining_sim_s)
 
     def _errors(self, state, position, orientation):
         actual_position, actual_orientation = self._tcp(state)

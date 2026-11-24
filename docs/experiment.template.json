@@ -1,68 +1,36 @@
 {
-  "experiment_id": null,
-  "platform": {
-    "name": null,
-    "sdk_version": null,
-    "adapter_revision": null
+  "spec": {
+    "development_layouts": ["dev_00"],
+    "test_layouts": ["test_00", "test_01"],
+    "original_deadline_s": null,
+    "required_verdict": null,
+    "condition": {
+      "platform": {
+        "name": null,
+        "engine": null,
+        "sdk_version": null,
+        "adapter_revision": null,
+        "control_dt_s": null,
+        "determinism": null,
+        "launch_model": null
+      },
+      "task": null,
+      "model": null,
+      "prompt_revision": null,
+      "evaluator_revision": null,
+      "case_reference": {
+        "mode": "rolling_completed",
+        "decision_priority": "90/10",
+        "success_role": "primary_judgment",
+        "failure_role": "risk_review_and_refinement",
+        "initial_case_ids": []
+      }
+    },
+    "max_unscored_retries": 10,
+    "require_gripper": false,
+    "test_review_source": "independent",
+    "policy_config": null
   },
-  "task": {
-    "id": null,
-    "description": null,
-    "robot_id": null,
-    "required_visual_verdict": null
-  },
-  "agent": {
-    "model": null,
-    "settings": null,
-    "prompt_sha256": null
-  },
-  "qualification": {
-    "record": null,
-    "hardware_fingerprint": null
-  },
-  "budgets": {
-    "development_sim_s": null,
-    "simulation_budget_rule": "platform_original_deadline_for_all_phases",
-    "original_deadline_sim_s": null,
-    "development_wall_s": null,
-    "max_grasp_attempts": null
-  },
-  "layouts": {
-    "seed": null,
-    "development_ids": [],
-    "held_out_ids": [],
-    "planned_test_count": null,
-    "retry_rule": null
-  },
-  "case_reference": {
-    "mode": "rolling_completed",
-    "decision_priority": "90/10",
-    "success_role": "primary_judgment",
-    "failure_role": "risk_review_and_refinement",
-    "initial_case_ids": []
-  },
-  "freeze": {
-    "source_sha256": {},
-    "config_sha256": {},
-    "layout_sha256": null,
-    "evaluator_version": null,
-    "allowed_control_modules": [],
-    "online_parameter_rules": {}
-  },
-  "accounting": {
-    "development_started_at": null,
-    "first_success_at": null,
-    "development_rounds_used": 0,
-    "excluded_intervals": [],
-    "development_wall_s": null,
-    "test_wall_s": null
-  },
-  "episodes": [],
-  "report": {
-    "successes": null,
-    "valid_tests": 0,
-    "incomplete_tests": null,
-    "confidence_interval_95": null,
-    "visual_review_source": null
-  }
+  "source_files": [],
+  "qualification": null
 }
