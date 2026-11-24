@@ -16,8 +16,7 @@ from robot_base.perception import point_from_pixel
 from tasks.thermal_open.geometry import lever
 
 
-
-def build(args, obs):
+def build(args, obs, channel):
     if args.stage == 'start':
         grounding = point_from_pixel(obs, 'table_cam_front', args.pixel, radius=0)
         # Visual front surface to public collision handle-center offset.
@@ -115,7 +114,7 @@ def main():
     destination = channel / f'decision_{args.index:03d}.json'
     if destination.exists():
         raise FileExistsError(destination)
-    command = build(args, obs)
+    command = build(args, obs, channel)
     write_json(destination, command)
     print('submitted', args.stage, 'actions', len(command['actions']), 'observation', obs['measurement_id'])
 
