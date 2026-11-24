@@ -133,6 +133,9 @@ def _record(directory):
         raise RecordError("the archived evaluator, review or score is not an object")
     if evaluator.get("passed") is not True:
         raise RecordError("the archived evaluator did not pass")
+    if (episode.get("schema_version", 1) >= RECORD_SCHEMA_VERSION
+            and not episode.get("events_sha256")):
+        raise RecordError("v2 record is missing events_sha256")
     _actions_passed(episode_directory, episode.get("events_sha256"))
     elapsed = episode["elapsed_sim_s"]
     deadline = spec["original_deadline_s"]

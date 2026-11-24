@@ -107,6 +107,32 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(all(row["success"] for row in reports))
         np.testing.assert_allclose(reports[-1]["end_tcp_pose"]["position_world_m"], [0., -.03, .1])
 
+    def test_force_duration_is_clamped_to_the_episode_budget(self):
+        session = RobotSession(self.arm, self.platform, force=self.platform, deadline_sim_s=.05)
+        obs = session.observe()
+        result = session.execute(Action("apply_force", {"direction_world": [0., 1., 0.],
+                                                       "force_n": 1., "max_travel_m": .01,
+                                                       "max_duration_s": 1.}),
+                                 measurement_id=obs["measurement_id"])
+        self.assertTrue(result["success"])
+        self.assertLessEqual(self.platform.force_command.max_duration_s, .05)
+
+    def test_gripper_receives_remaining_budget_when_supported(self):
+        class Budgeted(SimulatedPlatform):
+            seen = None
+
+            def set_gripper(self, *, closed, remaining_sim_s=None):
+                self.seen = remaining_sim_s
+                super().set_gripper(closed=closed)
+
+        platform = Budgeted()
+        arm = ContinuousController(platform, TOOL, gripper=platform)
+        session = RobotSession(arm, platform, deadline_sim_s=.05, allow_gripper=True)
+        obs = session.observe()
+        result = session.execute(Action("close_gripper", {}), measurement_id=obs["measurement_id"])
+        self.assertTrue(result["success"])
+        self.assertLessEqual(platform.seen, .05)
+
     def test_optional_force_contact_and_posture_have_explicit_contracts(self):
         self.assertFalse(self.session.capabilities()["contact_sensing"])
         self.assertNotIn("apply_force", self.session.capabilities()["actions"])
@@ -235,7 +261,7 @@ class ExperimentTests(unittest.TestCase):
         )
         spec = ExperimentSpec(("practice",), ("formal_a", "formal_b"), .5, .5, "goal_verified",
                               {"model": "test-model", "policy": "frozen"}, max_infrastructure_retries=1,
-                              require_gripper=True)
+                              policy_config={"seed": 1}, require_gripper=True)
         self.experiment = Experiment.create(self.root / "run", self.root, spec,
                                             source_files=[self.source], qualification=self.qualification)
 
@@ -357,13 +383,34 @@ class ExperimentTests(unittest.TestCase):
             return original(path)
 
         with patch.object(module, "sha256", side_effect=flaky):
-            with self.assertRaisesRegex(OSError, "cannot hash evidence"):
+            with self.assertRaisesRegex(RuntimeError, "cannot hash evidence"):
                 self.run_episode("development", "practice")
         episode = self.experiment.episodes()[-1]
-        self.assertEqual(episode["status"], "execution_error")
+        self.assertEqual(episode["status"], "infrastructure_error")
+        self.assertEqual(episode["failure_category"], "evidence_archive")
         self.assertNotIn("score", episode)
         self.assertIsNone(self.experiment.summary()["first_success"])
         self.assertFalse((self.experiment.directory / "freeze.json").exists())
+
+    def test_event_hash_failure_is_recorded_instead_of_running(self):
+        from unittest.mock import patch
+        import robot_base.experiment as module
+
+        original = module.sha256
+
+        def flaky(path):
+            if str(path).endswith("events.jsonl"):
+                raise OSError("cannot hash event log")
+            return original(path)
+
+        with patch.object(module, "sha256", side_effect=flaky):
+            with self.assertRaisesRegex(RuntimeError, "Event log could not be archived"):
+                self.run_episode("development", "practice")
+        episode = self.experiment.episodes()[-1]
+        self.assertEqual(episode["status"], "infrastructure_error")
+        self.assertEqual(episode["failure_category"], "evidence_archive")
+        self.assertNotEqual(episode["status"], "running")
+        self.assertNotIn("events_sha256", episode)
 
     def test_policy_config_is_part_of_the_frozen_identity(self):
         from robot_base.experiment import _policy_identity
@@ -386,6 +433,32 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual(mapped.max_unscored_retries, 2)
         ignored = ExperimentSpec.from_definition({**legacy, "max_unscored_retries": 7})
         self.assertEqual(ignored.max_unscored_retries, 7)
+
+    def test_policy_effective_config_must_match_the_declaration(self):
+        self.run_episode("development", "practice")
+
+        def policy(session):
+            pass
+
+        policy.effective_config = lambda: {"seed": 2}
+        with self.assertRaisesRegex(ValueError, "effective config"):
+            self.run_episode("test", "formal_a", policy=policy)
+
+    def test_legacy_error_with_success_score_is_failed_in_summary_and_detail(self):
+        self.run_episode("development", "practice")
+        run = "episodes/test/formal_a/attempt_000"
+        path = self.experiment.directory / run / "episode.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({
+            "run": run, "phase": "test", "layout_id": "formal_a",
+            "status": "execution_error", "evaluation_started": True,
+            "started_epoch": 1., "evaluation_started_epoch": 1., "finished_epoch": 2.,
+            "score": {"success_within_original_deadline": True},
+        }), encoding="utf-8")
+        summary = self.experiment.summary(detail=True)
+        self.assertEqual(summary["successes"], 0)
+        row = next(item for item in summary["test_results"] if item["run"] == run)
+        self.assertFalse(row["success"])
 
     def test_formal_episode_rejects_non_boolean_evaluator(self):
         self.run_episode("development", "practice")

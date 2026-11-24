@@ -52,6 +52,8 @@
 
 放行时回读原生评估器结果、`events.jsonl` 的动作反馈和终态视觉审核，用冻结定义里的原任务时限重新计分。审核引用的每张图像必须在该回合目录内，且 SHA-256 与归档一致。记录缺失、互相矛盾或重算失败时拒绝测试，并返回具体原因。新回合以相对于回合目录的路径记录审核图像，便于归档后复核。
 
+可配置策略应提供 `effective_config()`（或 `effective_config` 属性）返回实际生效的配置；它与 `policy_config` 不一致时拒绝运行，避免只冻结声明值。证据归档（图像或日志哈希）失败时，回合写为 `infrastructure_error` / `failure_category=evidence_archive` 并保留原因，不会停在 `running`。
+
 记录带 `schema_version`；新回合在完成时同时写入 `events_sha256`（动作日志摘要），旧记录缺该字段时跳过摘要校验但保留逐行动作检查。`policy_config` 可把闭包参数、实例配置、提示词哈希等影响决策的值纳入冻结身份。`max_infrastructure_retries` 只在读取缺少新字段的旧配置时映射并告警；新实验只写 `max_unscored_retries`。
 
 每个布局只产生一个计分尝试；未计分尝试保留记录，但需要重跑：

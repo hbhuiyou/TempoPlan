@@ -115,7 +115,7 @@ def _policy_identity(policy, config=None):
 
 def _failed_episode_category(row):
     score = row.get("score", {})
-    if row["status"] == "running" or score.get("success_within_original_deadline"):
+    if row["status"] == "running" or records.is_successful(row):
         return None
     if "failure_category" in row:
         return row["failure_category"]
@@ -131,6 +131,25 @@ def _failed_episode_category(row):
 def _is_unscored(row):
     """An attempt that neither scores nor consumes the layout's formal slot."""
     return records.is_unscored(row)
+
+
+class EvidenceArchiveError(RuntimeError):
+    """An episode finished but its evidence could not be archived safely."""
+
+
+def _effective_policy_config(policy):
+    """Read the effective configuration a policy exposes, if it provides one."""
+    provider = getattr(policy, "effective_config", None)
+    if provider is None:
+        return None
+    value = provider() if callable(provider) else provider
+    if not isinstance(value, dict):
+        raise ValueError("Policy effective_config must be a JSON object")
+    try:
+        json.dumps(value, sort_keys=True, allow_nan=False, default=json_default)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Policy effective_config must be JSON-serializable") from exc
+    return value
 
 
 class Experiment:
@@ -323,6 +342,12 @@ class Experiment:
             definition = _read(definition_file)
             spec = ExperimentSpec.from_definition(definition["spec"])
             policy_identity = _policy_identity(policy, spec.policy_config)
+            actual_policy_config = _effective_policy_config(policy)
+            if actual_policy_config is not None:
+                if spec.policy_config is None:
+                    raise ValueError("Policy exposes effective_config; declare it in policy_config")
+                if actual_policy_config != spec.policy_config:
+                    raise ValueError("Policy effective config differs from the declared policy_config")
             if phase == "development":
                 current_sources = self._sources(definition)
                 if (self.directory / "freeze.json").exists():
@@ -394,6 +419,7 @@ class Experiment:
                 (prepared / "events.jsonl").touch()
                 prepared.rename(directory)
             failure = None
+            archive_error = None
             session = None
             try:
                 platform.reset(layout_id, directory)
@@ -433,7 +459,10 @@ class Experiment:
                     raise ValueError("Visual review source differs from the declared test protocol")
                 evidence = [self._inside(directory, name).relative_to(directory).as_posix()
                             for name in visual.evidence]
-                hashes = {name: sha256(directory / name) for name in evidence}
+                try:
+                    hashes = {name: sha256(directory / name) for name in evidence}
+                except (OSError, ValueError) as exc:
+                    raise EvidenceArchiveError(f"Image evidence could not be archived: {exc}") from exc
                 if (episode["definition_sha256"] != sha256(definition_file) or
                         episode["source_hashes"] != self._sources(definition) or
                         episode["policy"] != _policy_identity(policy, spec.policy_config)):
@@ -454,6 +483,10 @@ class Experiment:
                         episode.update(failure_category="task_evaluator", reason=native.get("reason"))
                     else:
                         episode.update(failure_category="visual_review", reason=visual.verdict)
+            except EvidenceArchiveError as exc:
+                episode.update(status="infrastructure_error", failure_category="evidence_archive",
+                               reason=str(exc))
+                failure = exc
             except InfrastructureError as exc:
                 stage = "after_start" if episode["evaluation_started"] else "before_start"
                 episode.update(status="infrastructure_error", failure_category=f"infrastructure_{stage}",
@@ -469,12 +502,24 @@ class Experiment:
                 if session is not None:
                     session.close()
                 events = directory / "events.jsonl"
-                if events.is_file():
-                    episode["events_sha256"] = sha256(events)
+                try:
+                    if events.is_file():
+                        episode["events_sha256"] = sha256(events)
+                except Exception as exc:
+                    archive_error = exc
+                    message = f"Event log could not be archived: {exc}"
+                    if episode.get("status") in {"running", "completed"}:
+                        episode.update(status="infrastructure_error",
+                                       failure_category="evidence_archive", reason=message)
+                    else:
+                        episode["reason"] = (f"{episode.get('reason')}; {message}"
+                                             if episode.get("reason") else message)
                 episode.update(finished_epoch=time.time(), wall_s=time.monotonic() - started)
                 write_json(episode_path, episode)
             if failure is not None:
                 raise failure
+            if archive_error is not None:
+                raise RuntimeError("Event log could not be archived") from archive_error
             if phase == "development" and records.is_successful(episode):
                 self._freeze(definition, episode)
             return episode
@@ -510,7 +555,8 @@ class Experiment:
                                       {"completed", "execution_error"}),
             "development_wall_s": max(0, end - start - pause_s),
             "first_success_wall_s": max(0, end - start - pause_s) if first else None,
-            "paused_wall_s": pause_s, "test_wall_s": sum(row.get("wall_s", 0.) for row in counted),
+            "paused_wall_s": pause_s, "test_wall_s": (sum(row.get("wall_s", 0.) for row in counted)
+                                                       if counted else None),
             "calibration_wall_s": definition.get("calibration_wall_s"),
             "test_sim_s": sum(test_sim_times) if test_sim_times else None,
             "test_sim_measured_attempts": len(test_sim_times),
@@ -532,7 +578,7 @@ class Experiment:
         if detail:
             def rows(phase):
                 return [{"layout_id": row["layout_id"], "run": row.get("run"), "status": row["status"],
-                         "success": bool(row.get("score", {}).get("success_within_original_deadline")),
+                         "success": records.is_successful(row),
                          "reason": row.get("reason") or row.get("score", {}).get("reason")}
                         for row in episodes if row["phase"] == phase]
             summary["development_results"] = rows("development")

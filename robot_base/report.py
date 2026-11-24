@@ -3,6 +3,8 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import records
+
 DEFAULT_EVIDENCE = ("experiment.json", "freeze.json", "summary.json", "episodes/")
 DEFAULT_CATEGORY_LABELS = {
     "time_limit": "达到任务时限仍未完成",
@@ -79,11 +81,10 @@ def render_task_report(*, task_id, label, summary, episodes, definition=None,
     first_success = next((row for row in episodes if row.get("run") == first_run), None)
     tests = [row for row in episodes if row.get("phase") == "test"]
     developments = [row for row in episodes if row.get("phase") == "development"]
-    counted = [row for row in tests if row.get("evaluation_started") and
-               row.get("status") in {"completed", "execution_error"}]
-    interrupted = [row for row in counted if row.get("failure_category") == "interrupted"]
+    counted = [row for row in tests if records.is_scored(row)]
+    interrupted = [row for row in tests if row.get("failure_category") == "interrupted"]
     timed = [row for row in counted if row.get("evaluation_started_epoch") is not None
-             and row.get("failure_category") != "interrupted" and "finished_epoch" in row]
+             and "finished_epoch" in row]
     effective = sum(max(0., row["finished_epoch"] - row["evaluation_started_epoch"]) for row in timed)
     first_test_start = min((row["started_epoch"] for row in tests if "started_epoch" in row), default=None)
     evidence = tuple(evidence) or DEFAULT_EVIDENCE
@@ -98,8 +99,9 @@ def render_task_report(*, task_id, label, summary, episodes, definition=None,
     retry_row += "；均不计分，需按声明上限重跑 |"
     sim = summary.get("test_sim_s")
     sim_text = (f"{sim:.2f} 秒（{summary.get('test_sim_measured_attempts', 0)} 轮实测）"
-                if isinstance(sim, (int, float)) else "未测")
-    wall_text = _duration(summary.get("test_wall_s")) if isinstance(summary.get("test_wall_s"), (int, float)) else "未测"
+                if scored and isinstance(sim, (int, float)) else "未测")
+    wall_text = (_duration(summary.get("test_wall_s"))
+                 if scored and isinstance(summary.get("test_wall_s"), (int, float)) else "未测")
     calibration_text = (_duration(summary.get("calibration_wall_s"))
                         if isinstance(summary.get("calibration_wall_s"), (int, float)) else "未测")
     interval = summary.get("confidence_interval_95")
@@ -126,14 +128,13 @@ def render_task_report(*, task_id, label, summary, episodes, definition=None,
              f"| 证据 | {'；'.join('`' + str(path) + '`' for path in evidence)} |", "",
              "## 测试失败原因与数量", ""]
     lines.extend(_failure_table(_failure_rows(
-        [row for row in counted if not row.get("score", {}).get("success_within_original_deadline")
-         and row.get("failure_category") != "interrupted"], reason_labels, category_labels)))
+        [row for row in counted if not records.is_successful(row)], reason_labels, category_labels)))
     for heading, body in sections:
         lines.extend(["", f"## {heading}", "", body.strip()])
     lines.extend(["", "## 开发阶段失败原因与数量", ""])
     lines.extend(_failure_table(_failure_rows(
-        [row for row in developments
-         if not row.get("score", {}).get("success_within_original_deadline")], reason_labels, category_labels)))
+        [row for row in developments if not records.is_successful(row)],
+        reason_labels, category_labels)))
     lines.extend(["", "## 用时口径", "",
                   "“Agent有效执行耗时”按已完成评估回合逐轮累加 `finished_epoch − evaluation_started_epoch`，"
                   "包含该回合实际执行与失败耗时，不含仿真环境启动等待或未完成/中断回合的等待时间。"

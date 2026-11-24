@@ -186,7 +186,16 @@ class RobotSession:
                      started + self._arm.dt > self._deadline_sim_s + 1e-9)):
                 status, reason = "time_limit", "Episode simulation budget reached"
             else:
-                details = self._actions[action.name](**deepcopy(action.parameters))
+                parameters = deepcopy(action.parameters)
+                method = self._actions[action.name]
+                if action.name in {"open_gripper", "close_gripper"} and self._deadline_sim_s is not None:
+                    try:
+                        accepts_budget = "remaining_sim_s" in signature(method).parameters
+                    except (TypeError, ValueError):
+                        accepts_budget = False
+                    if accepts_budget:
+                        parameters.setdefault("remaining_sim_s", max(0., self._deadline_sim_s - started))
+                details = method(**parameters)
                 if details.get("settled") is False:
                     status, reason = "unsettled", details["settling_stop_reason"]
         except MotionLimitError as exc:
@@ -235,6 +244,11 @@ class RobotSession:
             raise ValueError("Expected a finite nonzero world direction")
         if any(not math.isfinite(value) or value <= 0 for value in (force_n, max_travel_m, max_duration_s)):
             raise ValueError("Force, travel and duration must be positive and finite")
+        if self._deadline_sim_s is not None:
+            remaining = self._deadline_sim_s - self._time()
+            if remaining <= 0:
+                raise _SimulationDeadline("No simulation budget remains for force control")
+            max_duration_s = min(max_duration_s, remaining)
         direction = direction / np.max(np.abs(direction))
         direction = direction / np.linalg.norm(direction)
         try:

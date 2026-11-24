@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 
 from robot_base.evaluation import score_episode
 from robot_base.io import sha256
-from robot_base.records import has_first_success, require_success, success_record
+from robot_base.records import RECORD_SCHEMA_VERSION, has_first_success, require_success, success_record
 
 
 def write(path, data):
@@ -80,6 +80,14 @@ class SuccessRecordTests(unittest.TestCase):
         self.assertIsNotNone(success_record(self.root))
         self.events.write_text("", encoding="utf-8")
         self.assertIsNone(success_record(self.root))
+
+    def test_v2_record_requires_events_hash(self):
+        episode = {**self.episode, "schema_version": RECORD_SCHEMA_VERSION}
+        write(self.episode_path, episode)
+        self.assertIsNone(success_record(self.root))
+        episode["events_sha256"] = sha256(self.events)
+        write(self.episode_path, episode)
+        self.assertIsNotNone(success_record(self.root))
 
     def test_claimed_success_is_checked_against_underlying_results(self):
         for changes in (

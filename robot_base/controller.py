@@ -1,5 +1,6 @@
 """Continuous TCP motion over a fixed-step Cartesian simulator adapter."""
 import math
+from inspect import signature
 
 import numpy as np
 from scipy.spatial.transform import Rotation, Slerp
@@ -120,19 +121,26 @@ class ContinuousController:
         return {"hold_s": ticks * self.dt, "steps": ticks,
                 "maximum_position_error_m": max_error, "maximum_orientation_error_rad": max_angle_error}
 
-    def _set_gripper(self, *, closed):
+    def _set_gripper(self, *, closed, remaining_sim_s=None):
         if self.gripper is None:
             raise NotImplementedError("This adapter has no configured gripper")
-        self.gripper.set_gripper(closed=closed)
+        parameters = {"closed": closed}
+        try:
+            accepts_budget = "remaining_sim_s" in signature(self.gripper.set_gripper).parameters
+        except (TypeError, ValueError):
+            accepts_budget = False
+        if accepts_budget:
+            parameters["remaining_sim_s"] = remaining_sim_s
+        self.gripper.set_gripper(**parameters)
         return {"normalized_opening_per_joint": list(self.adapter.read_state().gripper_opening)}
 
-    def open_gripper(self):
+    def open_gripper(self, *, remaining_sim_s=None):
         """Open the gripper and report its measured opening."""
-        return self._set_gripper(closed=False)
+        return self._set_gripper(closed=False, remaining_sim_s=remaining_sim_s)
 
-    def close_gripper(self):
+    def close_gripper(self, *, remaining_sim_s=None):
         """Close the gripper and report its measured opening."""
-        return self._set_gripper(closed=True)
+        return self._set_gripper(closed=True, remaining_sim_s=remaining_sim_s)
 
     def _errors(self, state, position, orientation):
         actual_position, actual_orientation = self._tcp(state)

@@ -56,6 +56,14 @@ class TaskReportTests(unittest.TestCase):
         self.assertIn("## 开发阶段失败原因与数量", text)
         self.assertIn("无。", text)
 
+    def test_empty_batch_shows_untested_timing(self):
+        summary = {**SUMMARY, "scored_tests": 0, "successes": 0, "test_sim_s": None,
+                   "test_wall_s": 0., "confidence_interval_95": None}
+        text = render_task_report(task_id="pick_up_the_tube", label="抓取试管",
+                                  summary=summary, episodes=[], definition=DEFINITION)
+        self.assertIn("| 仿真物理时间 | 未测 |", text)
+        self.assertIn("| 测试端到端墙钟 | 未测 |", text)
+
     def test_extra_sections_and_labels_are_inserted(self):
         text = render(sections=[("控制器错误的逐轮细节", "示例说明。")],
                       reason_labels={"Original task deadline exceeded": "超过原任务时限"})

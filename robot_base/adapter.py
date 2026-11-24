@@ -49,9 +49,10 @@ class ArmAdapter(Protocol):
 
 
 class GripperAdapter(Protocol):
-    def set_gripper(self, *, closed: bool) -> None:
+    def set_gripper(self, *, closed: bool, remaining_sim_s: float | None = None) -> None:
         """Execute the requested open or close action with the arm held.
 
+        Implementations that step multiple times should stop at remaining_sim_s.
         Use the platform's measured limits and report a blocked action.
         """
         ...
