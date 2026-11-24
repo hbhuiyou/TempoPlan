@@ -375,6 +375,14 @@ class ExperimentTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "No verifiable development success"):
             self.run_episode("test", "formal_a")
 
+    def test_test_rejects_changed_success_image_before_reset(self):
+        development = self.run_episode("development", "practice")
+        image = self.experiment.directory / development["run"] / development["visual_review"]["evidence"][0]
+        image.write_bytes(b"changed")
+        self.platform.reset = lambda *_: self.fail("The platform must not reset before verifying success evidence")
+        with self.assertRaisesRegex(ValueError, "No verifiable development success"):
+            self.run_episode("test", "formal_a")
+
     def test_interrupted_attempt_can_be_rerun_without_counting(self):
         self.run_episode("development", "practice")
         self.seed_unscored("formal_a", 0)

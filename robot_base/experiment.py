@@ -292,12 +292,11 @@ class Experiment:
             definition = _read(definition_file)
             spec = ExperimentSpec(**definition["spec"])
             policy_identity = _policy_identity(policy)
-            previous = self._episodes()
-            first = self._first_success(previous)
             if phase == "development":
                 if (self.directory / "freeze.json").exists():
                     raise ValueError("This experiment is frozen; create a new version to adjust the strategy")
-                if first is not None:
+                previous = self._episodes()
+                if self._first_success(previous) is not None:
                     raise ValueError("Development already succeeded; use the frozen test phase")
                 pauses = _read(self.directory / "pauses.json")
                 if pauses and pauses[-1]["end"] is None:
@@ -308,6 +307,7 @@ class Experiment:
                 self.test_ready()
                 if frozen["policy"] != policy_identity:
                     raise ValueError("Policy callable differs from the frozen development policy")
+                previous = self._episodes()
                 layouts, budget = spec.test_layouts, spec.original_deadline_s
             else:
                 raise ValueError("Use development or test phase")
@@ -362,6 +362,7 @@ class Experiment:
             with TemporaryDirectory(prefix=".attempt-", dir=directory.parent) as temporary:
                 prepared = Path(temporary)
                 write_json(prepared / "episode.json", episode)
+                (prepared / "events.jsonl").touch()
                 prepared.rename(directory)
             failure = None
             session = None
@@ -401,7 +402,8 @@ class Experiment:
                     raise InfrastructureError("Evaluation or review advanced the simulation clock")
                 if phase == "test" and visual.source != spec.test_review_source:
                     raise ValueError("Visual review source differs from the declared test protocol")
-                evidence = [self._inside(directory, name) for name in visual.evidence]
+                evidence = [self._inside(directory, name).relative_to(directory).as_posix()
+                            for name in visual.evidence]
                 if (episode["definition_sha256"] != sha256(definition_file) or
                         episode["source_hashes"] != self._sources(definition) or
                         episode["policy"] != _policy_identity(policy)):
@@ -410,11 +412,11 @@ class Experiment:
                     evaluator_passed=native["passed"], action_error=session.action_failed,
                     elapsed_sim_s=elapsed, original_deadline_s=spec.original_deadline_s,
                     development_budget_s=spec.development_budget_s, visual_verdict=visual.verdict,
-                    required_verdict=spec.required_verdict, visual_evidence=visual.evidence, review_source=visual.source,
+                    required_verdict=spec.required_verdict, visual_evidence=evidence, review_source=visual.source,
                 )
-                episode.update(status="completed", evaluator=native, visual_review=asdict(visual),
-                               visual_evidence_sha256={path.relative_to(directory).as_posix(): sha256(path)
-                                                       for path in evidence})
+                episode.update(status="completed", evaluator=native,
+                               visual_review={**asdict(visual), "evidence": evidence},
+                               visual_evidence_sha256={name: sha256(directory / name) for name in evidence})
                 if not episode["score"]["deadline_met"]:
                     episode.update(failure_category="time_limit", reason="Original task deadline exceeded")
                 elif not session.action_failed and not episode["score"]["success_within_original_deadline"]:
