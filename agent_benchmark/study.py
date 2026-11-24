@@ -31,8 +31,12 @@ def frozen_files():
     directories = ('cap', 'ablation', 'modular', 'recovery', 'generalization', 'cross_robot',
                    'redevelopment', 'agent_benchmark', 'robot_base', 'pipette_tasks')
     paths = [path for directory in directories for path in (ROOT / directory).rglob('*.py')]
-    paths.extend([ROOT / 'config/cross_robot_tools/franka_panda.json',
-                  ROOT / 'AGENTS.md', ROOT / 'docs/agent_benchmark/PROMPT.md'])
+    paths.extend(ROOT / name for name in (
+        'config/cross_robot_tools/franka_panda.json', 'AGENTS.md', 'README.md',
+        'docs/agent_benchmark/PROMPT.md', 'docs/agent_benchmark/START_HERE.md',
+        'docs/agent_benchmark/MODULES.md', 'docs/agent_benchmark/EVALUATION.md',
+    ))
+    paths.extend((ROOT / 'pipette_tasks').rglob('*.md'))
     return sorted(paths)
 
 

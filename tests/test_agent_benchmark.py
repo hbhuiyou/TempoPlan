@@ -11,6 +11,15 @@ from robot_base.io import sha256, write_json
 from robot_base.records import RecordError
 
 
+class FrozenSourceTests(unittest.TestCase):
+    def test_task_instructions_are_frozen_with_the_python_policy(self):
+        paths = {path.relative_to(study.ROOT).as_posix() for path in study.frozen_files()}
+        for name in ('AGENTS.md', 'README.md', 'docs/agent_benchmark/PROMPT.md',
+                     'docs/agent_benchmark/START_HERE.md', 'docs/agent_benchmark/MODULES.md',
+                     'docs/agent_benchmark/EVALUATION.md', 'pipette_tasks/README.md'):
+            self.assertIn(name, paths)
+
+
 class StudyTests(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory()
