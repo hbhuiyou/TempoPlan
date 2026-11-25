@@ -30,16 +30,16 @@
 | 如何比较 DeepSeek 与其他 Agent 的开发回合、用时和成功率 | [EVALUATION.md](EVALUATION.md) |
 | 如何让 Agent 以后只接收目标 | [PROMPT.md](PROMPT.md) |
 | 每个实验如何记录 | [experiment.template.json](experiment.template.json) |
-| 当前跨臂后端与新机械臂接入 | [跨臂说明](../../cross_robot/README.md)、[运动适配](../../cross_robot/PORTABLE_MOTION.md) |
-| 旧多任务技能及重抓 | [恢复说明](../../recovery/README.md)、[多任务说明](../../generalization/README.md) |
+| 当前跨臂后端与新机械臂接入 | [跨臂资料](../../archive/cross_robot/README.md)、[当前运动资格入口](#可选的-tcp-运动资格) |
+| 旧多任务技能及重抓 | [任务入口](../../pipette_tasks/README.md)、[历史恢复说明](../../archive/recovery/README.md) |
 
 ## 3. 先选择兼容的执行路线
 
 | 路线 | 适合情况 | 现有入口及边界 |
 |---|---|---|
-| A：统一 TCP 后端 | 抓试管、不同机械臂之间的能力比较 | `cross_robot.run` 支持试管抓取和离心管放天平两个任务 ID；`cross_robot.control.execute` 的完整抓取调度目前只接受试管任务。其他任务需要薄任务适配器，不能将支持两个 ID 等同于已有两套完整策略。 |
+| A：统一 TCP 后端 | 抓试管、不同机械臂之间的能力比较 | 当前抓取试管任务通过 `platform_adapter.cross_robot.control` 调用 TCP 后端。 |
 | B：历史多任务技能后端 | 复用已开发的关盖、培养皿、移液枪等组合 | `generalization` + `recovery` + `modular`；历史入口绑定原实验账本和结果位置，不要直接用于新 Agent 正式比较。复用库，在独立实验目录建立薄入口。 |
-| C：近期任务开发辅助层 | 培养皿放入、移液枪放架、水浴锅诊断 | `redevelopment.actions/programs/clearance/perception`；`redevelopment.run` 固定绑定 2026-11-13 台账，且拒绝已成功任务。新实验只复用辅助模块，不复用该历史计时入口。 |
+| C：近期任务开发辅助层 | 培养皿放入、移液枪放架、水浴锅诊断 | 历史 `redevelopment` 源码见[归档](../../archive/README.md)，当前任务列表见[任务入口](../../pipette_tasks/README.md)。 |
 
 新 TCP 桥接器明确拒绝旧 `move_relative`、`move_continuous`、`rotate_tool`、`push_relative`、`force_push` 指令。不能把 `MotionSkills.grasp()` 直接接到它上面。选 A 就复用 `pickup_commands`、`move_tcp_pose`、新状态结构；选 B 就使用旧技能接口。不同后端的结果应分组报告。
 
@@ -147,20 +147,18 @@ p_grasp  = p_world + 本任务声明的几何偏移
 ```bash
 cd '/root/Coding Agent'
 export PYTHONDONTWRITEBYTECODE=1
-/isaac-sim/python.sh -m cross_robot.run \
-  --task pick_up_the_tube --robot franka_panda --layout dev_00 \
-  --attempt UNIQUE_ATTEMPT --kind task \
-  --solver limit_aware --motion-policy continuous \
-  --tool config/cross_robot_tools/franka_panda.json \
-  --study results/agent_benchmark/UNIQUE_EXPERIMENT/dev
+/isaac-sim/python.sh -m pipette_tasks prepare \
+  --study results/UNIQUE_EXPERIMENT --model MODEL_AND_DEPLOYMENT
+/isaac-sim/python.sh -m pipette_tasks.pick_up_the_tube development \
+  --study results/UNIQUE_EXPERIMENT
 ```
 
-可通过 `--qualification` 指定复现者自己的运动资格。`cross_robot.run` 启动后会等待 Agent 交互，需要实际看图并调用控制接口。
+可在 `prepare` 时通过 `--qualification` 指定复现者自己的运动资格。启动器输出 `ready` 中的回合路径后，实际查看图像并调用控制接口。
 
 交互分步进行，`RUN` 替换为启动输出的回合目录。CPU 侧使用具有 NumPy、SciPy、Pillow 的 Python；依赖不齐时可用已验证的 Isaac Python。
 
 ```python
-from cross_robot.control import observe, execute
+from platform_adapter.cross_robot.control import observe, execute
 
 packet = observe(RUN)
 print(packet['panel'])
@@ -178,7 +176,7 @@ packet = execute(
 # 检查 execution_error，并实际查看返回 panel。
 ```
 
-再根据新图调用 `execute(RUN, 'assess', reason=..., verdict='held')` 或真实的其他结论。如果是空抓，调度层退离张爪后返回新图，再使用 `stage='retry'` 和新选点；最后单独审图并 `execute(RUN, 'finish', reason=...)`。启动器随后保存最终结果并退出。
+再根据新图调用 `execute(RUN, 'assess', reason=..., verdict='held')` 或真实的其他结论。如果是空抓，调度层退离张爪后返回新图，再使用 `stage='retry'` 和新选点；最后重新观察和审图，用 `platform_adapter.review.finish(RUN, 'task_complete', reason=...)` 提交实际结论。启动器随后保存最终结果并退出。
 
 `observe()` 返回 `panel/robot/phase`，不直接返回测量 ID；测量 ID 保存在 `controller_state.json`。标准 `execute` 自己处理它，不要从返回值臆造字段。示例中的省略号和中文变量是交互占位，不是可无人值守运行的策略。
 
@@ -186,21 +184,34 @@ packet = execute(
 
 每个 Agent 使用自身本次实验的会话记忆或独立文件记录形成经验。共享源码和任务配方属于共同基线，作者及其他 Agent 的历史结果默认不可见。实验开始时声明记忆保存方式与测试时的更新规则。90/10 表达成功经验优先、失败经验辅助的分析顺序；动作参数由当前观测和冻结规则确定。
 
-`agent_benchmark.study` 为[五个已完成历史批次的 Pipette 任务](../../pipette_tasks/README.md)准备独立目录。`prepare` 从原生注册表读取时限，生成每任务一个 `dev_0` 和 100 个测试布局，保存本批模型条件和源码快照。开发证据来自各任务自己的 `develop`。比较独立开发能力时，先完成第 4 节的自身开发与冻结流程。
+`pipette_tasks` 为[五个已完成历史批次的 Pipette 任务](../../pipette_tasks/README.md)准备独立目录。`prepare` 从原生注册表读取时限，生成每任务一个 `dev_0` 和 100 个测试布局，保存本批模型条件和源码快照。开发证据来自各任务自己的 `development`。比较独立开发能力时，先完成第 4 节的自身开发与冻结流程。
 
 为每个 Agent 和批次指定独立输出目录，在具备 Isaac Python 与 Pipette 环境的项目根目录执行下面的准备、开发命令。准备阶段冻结提供的代码并生成本次布局，全部开发与测试记录写入本次目录。
 
 ```bash
-/isaac-sim/python.sh -m agent_benchmark.study prepare \
-  --study results/agent_benchmark/UNIQUE_EXPERIMENT --model MODEL_AND_DEPLOYMENT
-/isaac-sim/python.sh -m pipette_tasks.pick_up_the_tube develop \
-  --study results/agent_benchmark/UNIQUE_EXPERIMENT
-/isaac-sim/python.sh -m agent_benchmark.study status \
-  --study results/agent_benchmark/UNIQUE_EXPERIMENT
+/isaac-sim/python.sh -m pipette_tasks prepare \
+  --study results/UNIQUE_EXPERIMENT --model MODEL_AND_DEPLOYMENT
+/isaac-sim/python.sh -m pipette_tasks.pick_up_the_tube development \
+  --study results/UNIQUE_EXPERIMENT
+/isaac-sim/python.sh -m pipette_tasks status \
+  --study results/UNIQUE_EXPERIMENT
 ```
 
-`develop` 在任务自己的 `dev_0` 上运行开发回合，保留全部失败。首次完整成功后才允许在该任务入口执行 `run --index INDEX --study ...`。正式放行会核验该任务的 `freeze.json`、原生评估、动作及终态图像证据。每个任务生成独立的 `REPORT.md`。TCP 任务可在准备时指定复现者本地生成的 `--qualification` 文件。
+`development` 在任务自己的 `dev_0` 上运行开发回合，保留全部失败。首次完整成功后才允许在该任务入口执行 `test --index INDEX --study ...`。正式放行会核验该任务的 `freeze.json`、原生评估、动作及终态图像证据。每个任务生成独立的 `REPORT.md`。TCP 任务可在准备时指定复现者本地生成的 `--qualification` 文件。
 
-每轮完成动作后，重新观察终态并实际查看图像，再用 `agent_benchmark.review.finish` 提交结论。放天平使用 `released_and_stable`，其余四个发布任务使用 `task_complete`。未完成或不能确认时分别提交 `not_complete` 或 `uncertain`。
+每轮完成动作后，重新观察终态并实际查看图像，再用 `platform_adapter.review.finish` 提交结论。放天平使用 `released_and_stable`，其余四个发布任务使用 `task_complete`。未完成或不能确认时分别提交 `not_complete` 或 `uncertain`。
 
 已有原始评估器可能返回笼统的 `timeout`：即使 0 次动作、0 秒仿真，主动结束未完成回合也可能得到此标签。分类必须结合动作轨迹、实际时间和异常，不能只看标签推断“因时限中断”。
+
+## 可选的 TCP 运动资格
+
+在独立目录启动抓试管的空载标定回合。启动后读取能力和场景图像，确认探针周围有安全余量。再从另一个终端运行资格检查，完成后关闭该回合。
+
+```bash
+/isaac-sim/python.sh -m pipette_tasks.pick_up_the_tube calibrate \
+  --output results/MY_CALIBRATION
+/isaac-sim/python.sh -m platform_adapter.cross_robot.qualification --run results/MY_CALIBRATION
+/isaac-sim/python.sh -m platform_adapter.cap.call --exchange results/MY_CALIBRATION finish
+```
+
+资格文件为 `results/MY_CALIBRATION/qualification.json`。标定与开发、测试分别计数。

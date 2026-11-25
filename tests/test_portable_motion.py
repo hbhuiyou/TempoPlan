@@ -3,9 +3,9 @@ import tempfile
 import json
 from pathlib import Path
 import numpy as np
-from cross_robot.motion import MotionContract,SmoothGovernor,SettlingMonitor
-from cross_robot.qualification import fingerprint,validate_certificate,validate_contract
-from cap.equipment import ROOT
+from platform_adapter.cross_robot.motion import MotionContract,SmoothGovernor,SettlingMonitor
+from platform_adapter.cross_robot.qualification import fingerprint,validate_certificate,validate_contract
+from platform_adapter.cap.equipment import ROOT
 
 
 class PortableMotionPolicyTests(unittest.TestCase):
@@ -74,7 +74,7 @@ class QualificationBindingTests(unittest.TestCase):
             'gripper_drive':{'joint_stiffness':[100.],'joint_damping':[5.],'joint_effort_limits':[5.]},
             'sim_dt':1/60,'motion_policy':'continuous','motion_contract':MotionContract().to_dict(),
             'base_position_m':[0,0,0],'base_quaternion_wxyz':[1,0,0,0],
-            'runtime_sources':{'cross_robot/bridge.py':'measured_version'},
+            'runtime_sources':{'platform_adapter/cross_robot/bridge.py':'measured_version'},
             'kinematics':{'arm_dof':n,'jacobian_shape':[6,n]}}
 
     def test_unseen_robot_identity_six_and_eight_axes_use_same_contract(self):
@@ -82,8 +82,8 @@ class QualificationBindingTests(unittest.TestCase):
         with self.assertRaises(ValueError):validate_contract(self.hardware(5))
 
     def test_changed_tool_drives_period_or_source_invalidates_certificate(self):
-        from ablation.io import sha256
-        with tempfile.TemporaryDirectory(dir=ROOT/'config') as t:
+        from platform_adapter.ablation.io import sha256
+        with tempfile.TemporaryDirectory(dir=ROOT/'platform_adapter/config') as t:
             p=Path(t);e=p/'probe.json';e.write_text('{"measured_probe": true}')
             h=self.hardware();digest,_=fingerprint(h)
             cert={'fingerprint':digest,'motion_passed':True,'gripper_passed':True,
@@ -98,8 +98,8 @@ class QualificationBindingTests(unittest.TestCase):
             with self.assertRaises(ValueError):validate_certificate(f,h)
 
     def test_motion_only_does_not_authorize_grasp(self):
-        from ablation.io import sha256
-        with tempfile.TemporaryDirectory(dir=ROOT/'config') as t:
+        from platform_adapter.ablation.io import sha256
+        with tempfile.TemporaryDirectory(dir=ROOT/'platform_adapter/config') as t:
             p=Path(t);e=p/'probe.json';e.write_text('{}');h=self.hardware()
             digest,_=fingerprint(h);f=p/'qualification.json'
             f.write_text(json.dumps({'fingerprint':digest,'motion_passed':True,'gripper_passed':False,

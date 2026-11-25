@@ -5,9 +5,9 @@ import threading
 import time
 import unittest
 import numpy as np
-from cap.client import RobotAPI
-from cap.geometry import deproject, rotation, vector3
-from cap.equipment import ROOT
+from platform_adapter.cap.client import RobotAPI
+from platform_adapter.cap.geometry import deproject, rotation, vector3
+from platform_adapter.cap.equipment import ROOT
 
 
 class GeometryTests(unittest.TestCase):
@@ -30,7 +30,7 @@ class GeometryTests(unittest.TestCase):
 
 class ExperimentTests(unittest.TestCase):
     def test_disjoint_paired_layouts(self):
-        rows = json.loads((ROOT / 'config/layouts.json').read_text())['placements']
+        rows = json.loads((ROOT / 'platform_adapter/config/layouts.json').read_text())['placements']
         self.assertEqual(sum(r['split'] == 'test' for r in rows), 10)
         self.assertEqual(sum(r['split'] == 'dev' for r in rows), 3)
         self.assertEqual(len({json.dumps(r['group_offsets'], sort_keys=True) for r in rows}), 13)
@@ -39,7 +39,7 @@ class ExperimentTests(unittest.TestCase):
             self.assertTrue(-.30 <= x <= -.05 and -.15 <= y <= .15 and z == 0)
 
     def test_rpc_failure_is_reported(self):
-        with tempfile.TemporaryDirectory(dir=ROOT / 'results') as folder:
+        with tempfile.TemporaryDirectory(dir=ROOT) as folder:
             root = Path(folder)
             (root / 'requests').mkdir()
             (root / 'replies').mkdir()

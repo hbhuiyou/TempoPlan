@@ -4,14 +4,14 @@ from pathlib import Path
 import tempfile
 import unittest
 import numpy as np
-from cap.equipment import ROOT
-from modular.skills import MotionSkills
-from modular.control import resolve,validate
-from modular.perception import point_from_pixel,point_from_region
-from modular.metrics import finite_metrics
-from modular.impedance import arm_damping_mode
-from modular.programs import program_steps
-from modular.trajectory import transit_profile
+from platform_adapter.cap.equipment import ROOT
+from platform_adapter.modular.skills import MotionSkills
+from platform_adapter.modular.control import resolve,validate
+from platform_adapter.modular.perception import point_from_pixel,point_from_region
+from platform_adapter.modular.metrics import finite_metrics
+from platform_adapter.modular.impedance import arm_damping_mode
+from platform_adapter.modular.programs import program_steps
+from platform_adapter.modular.trajectory import transit_profile
 
 
 class FakeAPI:
@@ -35,7 +35,7 @@ class FakeAPI:
 
 class ModularContracts(unittest.TestCase):
     def test_side_approach_normalizes_direction_and_rejects_zero(self):
-        with tempfile.TemporaryDirectory(dir=ROOT/'results') as folder:
+        with tempfile.TemporaryDirectory(dir=ROOT) as folder:
             s=self.skills(folder)
             with self.assertRaises(ValueError):s.approach([.5,0,.95],direction_world=[0,0,0])
             self.assertEqual(s.api.commands,[])
@@ -53,7 +53,7 @@ class ModularContracts(unittest.TestCase):
             self.assertLessEqual(max(p[1] for p in profile),.25)
 
     def test_continuous_move_keeps_sensor_target_and_bounds(self):
-        with tempfile.TemporaryDirectory(dir=ROOT/'results') as folder:
+        with tempfile.TemporaryDirectory(dir=ROOT) as folder:
             s=self.skills(folder);s.move_to([.55,.1,1.05],continuous=True)
             self.assertTrue(np.allclose(s.api.position,[.55,.1,1.05]))
             self.assertEqual(len(s.api.commands),1)
@@ -83,7 +83,7 @@ class ModularContracts(unittest.TestCase):
         self.assertTrue(np.array_equal(robot.data.joint_damping,original))
 
     def test_push_stops_remaining_segments_when_obstructed(self):
-        with tempfile.TemporaryDirectory(dir=ROOT/'results') as folder:
+        with tempfile.TemporaryDirectory(dir=ROOT) as folder:
             s=self.skills(folder);calls=[]
             def blocked(op,**args):
                 calls.append((op,args));return {'completed':False,'contact_confirmed':False}
@@ -103,7 +103,7 @@ class ModularContracts(unittest.TestCase):
         s.tool_offset=np.array([0,0,.1034]);s.measurement_id='actual_obs';return s
 
     def test_shared_motion_bounds_and_frame(self):
-        with tempfile.TemporaryDirectory(dir=ROOT/'results') as folder:
+        with tempfile.TemporaryDirectory(dir=ROOT) as folder:
             s=self.skills(folder);s.move_to([.55,.10,1.05]);s.rotate([0,-.5,0])
             self.assertTrue(np.allclose(s.api.position,[.55,.10,1.05]))
             self.assertTrue(all(np.linalg.norm(c[1])<=.10 for c in s.api.commands if c[0]=='move'))
@@ -111,7 +111,7 @@ class ModularContracts(unittest.TestCase):
             self.assertTrue(all(c[-1]=='actual_obs' for c in s.api.commands))
 
     def test_grasp_composes_common_methods_and_does_not_assert_contact(self):
-        with tempfile.TemporaryDirectory(dir=ROOT/'results') as folder:
+        with tempfile.TemporaryDirectory(dir=ROOT) as folder:
             s=self.skills(folder);result=s.grasp([.5,0,.95])
             self.assertFalse(result['contact_confirmed'])
             self.assertTrue(result['requires_visual_lift_check'])
@@ -119,7 +119,7 @@ class ModularContracts(unittest.TestCase):
             self.assertTrue(np.allclose(s.api.position,[.5,0,1.0534]))
 
     def test_image_grounding_and_wrist_denial(self):
-        with tempfile.TemporaryDirectory(dir=ROOT/'results') as folder:
+        with tempfile.TemporaryDirectory(dir=ROOT) as folder:
             path=Path(folder)/'depth.npy';np.save(path,np.full((10,10),2.,dtype=np.float32))
             o={'measurement_id':'image','cameras':{'top':{'depth_m':str(path),
                 'K':[[10,0,5],[0,10,5],[0,0,1]],'position_world_m':[1,2,3],
@@ -147,7 +147,7 @@ class ModularContracts(unittest.TestCase):
         with self.assertRaises(ValueError):validate(state,d)
 
     def test_skill_implementation_has_no_task_dispatch_or_scene_names(self):
-        source=inspect.getsource(__import__('modular.skills',fromlist=['MotionSkills']))
+        source=inspect.getsource(__import__('platform_adapter.modular.skills',fromlist=['MotionSkills']))
         for forbidden in ['pick_up_the_tube','pick_up_the_pipette','centrifuge','/World/','get_pose','Usd']:
             self.assertNotIn(forbidden,source)
 

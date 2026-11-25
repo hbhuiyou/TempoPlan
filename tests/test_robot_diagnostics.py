@@ -4,9 +4,10 @@ import unittest
 from pathlib import Path
 import numpy as np
 from scipy.spatial.transform import Rotation
-from cross_robot.planning import SerialModel
-from cross_robot.diagnose import diagnose,compare
-from cross_robot.verification import verify_grasp
+from platform_adapter.cross_robot.planning import SerialModel
+from platform_adapter.cross_robot.diagnose import diagnose,compare
+from platform_adapter.cross_robot.verification import verify_grasp
+from platform_adapter.cap.equipment import PIPETTE
 
 
 class SerialModelTests(unittest.TestCase):
@@ -82,15 +83,16 @@ class MigrationDiagnosisTests(unittest.TestCase):
             self.write(p,'infrastructure_error.json',{'error':'startup timeout'})
             self.assertEqual(diagnose(p)['status'],'infrastructure_failed')
 
+    @unittest.skipUnless((PIPETTE / 'Scripts/Robot/robot_registry.py').is_file(), 'Pipette registry is unavailable')
     def test_drive_tuning_is_bounded_and_not_a_task_waypoint(self):
         from dataclasses import asdict
-        from cap.equipment import ROOT,add_pipette
+        from platform_adapter.cap.equipment import ROOT,add_pipette
         add_pipette()
         from Robot.robot_registry import XARM7_SPEC,ROBOT_REGISTRY
-        from cross_robot.robots import register_descriptor
+        from platform_adapter.cross_robot.robots import register_descriptor
         data=asdict(XARM7_SPEC);data['robot_id']='test_drive_config'
         try:
-            with tempfile.TemporaryDirectory(dir=ROOT/'config') as t:
+            with tempfile.TemporaryDirectory(dir=ROOT/'platform_adapter/config') as t:
                 path=Path(t)/'robot.json'
                 for scale in [0,9,float('nan')]:
                     path.write_text(json.dumps({'robot_spec':data,'control_profile':{'joint_position_gain_scale':scale}}))

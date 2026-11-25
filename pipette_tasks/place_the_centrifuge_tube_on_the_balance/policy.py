@@ -1,6 +1,6 @@
 """Reusable pickup and transfer from the tube-on-balance strategy."""
 
-from modular.programs import anchor, step
+from platform_adapter.modular.programs import anchor, step
 
 
 def pickup_steps(cap_pixel, pan_pixel, *, pan_radius=1, contact_offset_m=(0, 0, -.005)):

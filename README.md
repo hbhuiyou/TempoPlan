@@ -9,12 +9,12 @@
 在项目根目录执行，替换唯一实验名称。
 
 ~~~bash
-/isaac-sim/python.sh -m agent_benchmark.study prepare \
-  --study results/agent_benchmark/UNIQUE_EXPERIMENT --model MODEL_AND_DEPLOYMENT
-/isaac-sim/python.sh -m pipette_tasks.pick_up_the_tube develop \
-  --study results/agent_benchmark/UNIQUE_EXPERIMENT
-/isaac-sim/python.sh -m pipette_tasks.pick_up_the_tube run \
-  --study results/agent_benchmark/UNIQUE_EXPERIMENT --index 0
+/isaac-sim/python.sh -m pipette_tasks prepare \
+  --study results/UNIQUE_EXPERIMENT --model MODEL_AND_DEPLOYMENT
+/isaac-sim/python.sh -m pipette_tasks.pick_up_the_tube development \
+  --study results/UNIQUE_EXPERIMENT
+/isaac-sim/python.sh -m pipette_tasks.pick_up_the_tube test \
+  --study results/UNIQUE_EXPERIMENT --index 0
 ~~~
 
 准备阶段为[五个已有完整实验批次的任务](pipette_tasks/README.md)各生成一个 `dev_0` 布局和 100 个测试布局，并记录声明的模型、源码快照及哈希。使用新的实验目录。准备阶段结束时，各任务仍待开发。取得本任务首次完整成功后，任务目录生成 `freeze.json`。正式入口会重新核对开发阶段、原生评估、动作日志、视觉证据及原任务时限。每个任务独立放行。
@@ -24,11 +24,11 @@
 查看进度。
 
 ~~~bash
-/isaac-sim/python.sh -m agent_benchmark.study status \
-  --study results/agent_benchmark/UNIQUE_EXPERIMENT
+/isaac-sim/python.sh -m pipette_tasks status \
+  --study results/UNIQUE_EXPERIMENT
 ~~~
 
-TCP 任务可以使用本地标定流程生成的运动资格，在 `prepare` 时传入 `--qualification PATH`。TCP 后端会核验资格、硬件和证据。
+抓试管的 TCP 后端支持独立空载标定。按[任务指南](docs/agent_benchmark/START_HERE.md#可选的-tcp-运动资格)生成当前版本的资格，再在 `prepare` 时传入 `--qualification PATH`。
 
 每个任务目录包含 `experiment.json`、`episodes/`、`summary.json` 和 `REPORT.md`。首胜归档后生成 `freeze.json`。实际暂停开发时使用 `pause --reason ...` 与 `resume` 记录起止；仿真器确认退出后，可用 `interrupt --reason ...` 登记遗留回合，正式布局另带 `--index`。
 
@@ -43,13 +43,12 @@ TCP 任务可以使用本地标定流程生成的运动资格，在 `prepare` �
 
 ## 代码目录
 
-- cap、ablation 提供机器人通信、几何与观测基础接口。
-- modular、recovery、generalization 提供共享技能、有限恢复与任务组合。
-- cross_robot 提供 TCP 后端、机械臂适配及可选本地标定。
-- redevelopment 提供放置任务等辅助模块。
-- agent_benchmark 提供冻结测试入口和视觉审核记录。
-- pipette_tasks 提供五个任务的独立入口，robot_base 提供标准回合证据、放行核验和任务报告。
-- config、releases 提供配置与发布源码。
-- tests 提供接口、几何和控制约束检查。
+| 目录 | 职责 |
+|---|---|
+| [pipette_tasks/](pipette_tasks/README.md) | 五个任务的独立入口与共同实验流程 |
+| [platform_adapter/](platform_adapter/README.md) | Isaac Lab 子进程、平台配置、RPC、原有 TCP 与技能后端 |
+| [robot_base/](robot_base/) | Base 公共动作、几何、首胜记录验证和报告 |
+| `docs/`、`examples/`、`tests/` | 使用文档、Base 示例与离线验证 |
+| [archive/](archive/README.md) | 早期脚本和原字节冻结发布快照 |
 
-旧批次按原始实验目录和源码快照追溯。新增任务开发按项目指南建立自己的记录。
+本版本为新开发和测试生成新的实验目录。旧实验可在[迁移前提交](archive/README.md)中以原路径复核。

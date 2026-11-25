@@ -3,10 +3,11 @@ import tempfile
 import json
 from pathlib import Path
 import numpy as np
-from cross_robot.geometry import tcp_from_ee, ee_from_tcp, gripper_state, rotation
-from cross_robot.recipes import grasp_orientation
-from cross_robot.kinematics import analyze_jacobian, limit_avoidance_velocity, jacobian_at_point
-from cross_robot.calibrate import closing_axis
+from platform_adapter.cross_robot.geometry import tcp_from_ee, ee_from_tcp, gripper_state, rotation
+from platform_adapter.cross_robot.recipes import grasp_orientation
+from platform_adapter.cross_robot.kinematics import analyze_jacobian, limit_avoidance_velocity, jacobian_at_point
+from platform_adapter.cross_robot.calibrate import closing_axis
+from platform_adapter.cap.equipment import PIPETTE
 
 
 class CrossRobotGeometryTests(unittest.TestCase):
@@ -83,16 +84,17 @@ class VariableDofKinematicsTests(unittest.TestCase):
         self.assertEqual(d['jacobian_shape'],[6,5])
 
 
+@unittest.skipUnless((PIPETTE / 'Scripts/Robot/robot_registry.py').is_file(), 'Pipette registry is unavailable')
 class RobotDescriptorTests(unittest.TestCase):
     def test_new_six_axis_descriptor_needs_no_task_or_controller_branch(self):
         from dataclasses import asdict
-        from cap.equipment import add_pipette,ROOT
+        from platform_adapter.cap.equipment import add_pipette,ROOT
         add_pipette()
         from Robot.robot_registry import UR5E_SPEC,ROBOT_REGISTRY
-        from cross_robot.robots import register_descriptor
+        from platform_adapter.cross_robot.robots import register_descriptor
         data=asdict(UR5E_SPEC);data['robot_id']='test_six_axis';data['default_prim_path']='/World/test_six_axis'
         try:
-            with tempfile.TemporaryDirectory(dir=ROOT/'config') as temporary:
+            with tempfile.TemporaryDirectory(dir=ROOT/'platform_adapter/config') as temporary:
                 p=Path(temporary)/'robot.json';p.write_text(json.dumps({'robot_spec':data}))
                 profile=register_descriptor('test_six_axis',p)
                 self.assertEqual(ROBOT_REGISTRY['test_six_axis'].ee_body_pattern,'wrist_3_link')
@@ -101,12 +103,12 @@ class RobotDescriptorTests(unittest.TestCase):
 
     def test_task_specific_tuning_cannot_be_hidden_in_control_profile(self):
         from dataclasses import asdict
-        from cap.equipment import add_pipette,ROOT
+        from platform_adapter.cap.equipment import add_pipette,ROOT
         add_pipette()
         from Robot.robot_registry import UR5E_SPEC
-        from cross_robot.robots import register_descriptor
+        from platform_adapter.cross_robot.robots import register_descriptor
         data=asdict(UR5E_SPEC);data['robot_id']='invalid_six_axis'
-        with tempfile.TemporaryDirectory(dir=ROOT/'config') as temporary:
+        with tempfile.TemporaryDirectory(dir=ROOT/'platform_adapter/config') as temporary:
             p=Path(temporary)/'robot.json'
             p.write_text(json.dumps({'robot_spec':data,'control_profile':{'task_grasp_depth_m':.02}}))
             with self.assertRaises(ValueError):register_descriptor('invalid_six_axis',p)

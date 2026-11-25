@@ -1,6 +1,6 @@
 """Reusable stages from the demonstrated grip-and-transfer strategy."""
 
-from modular.programs import anchor, step
+from platform_adapter.modular.programs import anchor, step
 
 
 def pickup_steps(pickup_pixel, *, retry=False, contact_offset_m=None):
