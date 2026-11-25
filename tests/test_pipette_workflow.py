@@ -6,7 +6,10 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+import numpy as np
+
 from platform_adapter.generalization import act as interaction
+from formal_testing import __main__ as formal
 from tasks import experiment as study
 from robot_base.io import sha256, write_json
 from robot_base.records import RecordError
@@ -22,6 +25,7 @@ class FrozenSourceTests(unittest.TestCase):
                      'platform_adapter/bridge.py', 'platform_adapter/README.md'):
             self.assertIn(name, paths)
         self.assertFalse(any(name.startswith('archive/') for name in paths))
+        self.assertFalse(any(name.startswith('formal_testing/') for name in paths))
 
     def test_interaction_archives_current_recipe_sources(self):
         with TemporaryDirectory() as directory:
@@ -157,6 +161,53 @@ class StudyTests(unittest.TestCase):
                 self.assertFalse((self.directory / task / 'freeze.json').exists())
         with self.assertRaises(RecordError):
             study.run(self.directory, task, 'test', 0)
+
+    def test_formal_batch_uses_new_offsets_and_the_original_development_evidence(self):
+        study.prepare(self.directory, 'test deployment')
+        task = 'pick_up_the_tube'
+        origin = formal.PipetteOrigin(self.directory / task, self.root)
+        layouts = study.make_layouts(seed=400, count=2)
+        first = layouts['placements'][0]
+        first['group_offsets']['g'] = np.asarray(first['group_offsets']['g'])
+        original_layouts = self.directory / 'layouts.json'
+        original_bytes = original_layouts.read_bytes()
+
+        def bridge(folder, layout_file, condition, layout, *args):
+            source = json.loads(layout_file.read_text())
+            selected = next(row for row in source['placements'] if row['task'] == task and row['id'] == layout)
+            write_json(folder / 'private/layout.json', selected)
+            if selected['split'] == 'test':
+                self.assertEqual(layout_file, origin.directory / 'test_batches/new/layouts.json')
+                manifest = json.loads((folder / 'source_manifest.json').read_text())
+                self.assertEqual(manifest['layouts_sha256'], sha256(layout_file))
+                self.assertEqual(manifest['source_snapshot'], str(self.directory / 'source_snapshot'))
+            self.bridge_records(folder, layout_file, condition, layout, *args)
+
+        with patch.object(study, 'gpu_preflight', return_value={'cuda': True}), \
+                patch.object(study, 'launch', side_effect=bridge) as launch:
+            with self.assertRaises(RecordError):
+                formal.declare(origin, 'new', layouts)
+            study.run(self.directory, task, 'development')
+            freeze = (origin.directory / 'freeze.json').read_bytes()
+            formal_definition = (origin.directory / 'experiment.json').read_bytes()
+            # The new test batch never uses the study's old pending layout file.
+            original_layouts.unlink()
+            try:
+                batch = formal.declare(origin, 'new', layouts)
+                result = formal.run(batch, 'test_000')
+                self.assertTrue(result['score']['success_within_original_deadline'])
+                self.assertEqual(batch.summary()['incomplete_tests'], 1)
+                self.assertTrue((batch.directory / 'REPORT.md').exists())
+                with self.assertRaisesRegex(ValueError, 'already started'):
+                    formal.run(batch, 'test_000')
+                write_json(batch.directory / 'layouts.json', {'placements': []})
+                with self.assertRaisesRegex(ValueError, 'layout data changed'):
+                    formal.run(batch, 'test_001')
+            finally:
+                original_layouts.write_bytes(original_bytes)
+        self.assertEqual(launch.call_count, 2)
+        self.assertEqual((origin.directory / 'freeze.json').read_bytes(), freeze)
+        self.assertEqual((origin.directory / 'experiment.json').read_bytes(), formal_definition)
 
 
 if __name__ == '__main__':
