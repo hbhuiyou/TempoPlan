@@ -14,6 +14,14 @@ class MotionError(RuntimeError):
     """A motion reached a protection limit or failed to reach the endpoint."""
 
 
+class PathTrackingError(MotionError):
+    """The moving TCP exceeded the trajectory's position error limit."""
+
+    def __init__(self, error_m, limit_m):
+        super().__init__(f"TCP path position error {error_m:.4f} m exceeds its limit")
+        self.details = {"path_position_error_m": error_m, "path_position_limit_m": limit_m}
+
+
 class EndpointMotionError(MotionError):
     """The trajectory finished but its measured endpoint missed the limit."""
 
@@ -220,7 +228,7 @@ class ContinuousController:
                 samples.append({"fraction": fraction, "rate_scale": governor.rate,
                                 "position_error_m": error, "orientation_error_rad": angle_error})
                 if error > self.contract.path_position_limit_m:
-                    raise MotionError(f"TCP path position error {error:.4f} m exceeds its limit")
+                    raise PathTrackingError(error, self.contract.path_position_limit_m)
                 prev_position, prev_rotation = np.asarray(ee_position), ee_rotation
                 governor.update(error, angle_error)
                 if phase == len(profile):

@@ -13,10 +13,13 @@ from robot_base.geometry import rotation
 from robot_base.io import sha256, write_json
 from robot_base.motion import MotionContract
 from robot_base.qualification import calibrate, verify_qualification
-from robot_base.records import ENDPOINT_RETRY_ACTIONS
+from robot_base.records import TCP_ACTIONS
 from robot_base.session import Action
 from tasks.screw_tighten.geometry import cap_motion
-from tasks.workflow import check_close_commands, open_frozen, receive_review, report
+from tasks.workflow import (
+    check_close_commands, check_tcp_recovery, open_frozen, receive_review,
+    receive_validated, report, validate_decision_evidence,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 RESULTS = ROOT / "results/base_autobio/screw_tighten"
@@ -32,43 +35,13 @@ FAILED_VERDICT = "goal_not_verified"
 ACTION_SIGNATURES = {name: signature(getattr(ContinuousController, name)) for name in MODULES}
 
 
-def receive(path, validate):
-    """Archive rejected input and allow correction while the same observation is live."""
-    rejected = 0
-    while True:
-        while not path.exists():
-            time.sleep(.05)
-        try:
-            message = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(message, dict):
-                raise ValueError("Submit a JSON object")
-            return validate(message)
-        except (ValueError, TypeError, KeyError, OSError) as exc:
-            archived = path.with_name(f"{path.stem}.rejected_{rejected:03d}.json")
-            write_json(archived.with_suffix(".error.json"), {"error": str(exc)})
-            path.replace(archived)
-            print(f"REJECTED {path.name}: {exc}. Resubmit {path}", flush=True)
-            rejected += 1
-
-
-def _validate_evidence(decision, observation):
-    images = decision.get("viewed_images")
-    paths = {camera["rgb"] for camera in observation["cameras"].values()}
-    reason = decision.get("reason")
-    if (decision.get("measurement_id") != observation["measurement_id"]
-            or not isinstance(images, list) or not images
-            or any(not isinstance(path, str) or path not in paths for path in images)
-            or not isinstance(reason, str) or not reason.strip()):
-        raise ValueError("Supply the current measurement ID, reviewed RGB paths and decision rationale")
-
-
 def _plan(decision, observation, capabilities, close_commands, *, retry_arm=None):
-    _validate_evidence(decision, observation)
+    validate_decision_evidence(decision, observation)
     operation = decision.get("operation")
     if decision.get("finish") is True:
         if operation is not None or "actions" in decision:
             raise ValueError("A finish decision cannot contain actions")
-        return (), None, [], None, False
+        return (), None, [], None
     default_views = ALIGNMENT_VIEWS if operation in {"cap_align", "cap_turn"} else TABLE_VIEWS
     views = tuple(decision.get("next_views", default_views))
     if not views or len(views) != len(set(views)) or not set(views) <= set(capabilities["camera_views"]):
@@ -76,7 +49,7 @@ def _plan(decision, observation, capabilities, close_commands, *, retry_arm=None
     if operation == "observe":
         if "actions" in decision:
             raise ValueError("An observe decision cannot contain actions")
-        return views, None, [], None, False
+        return views, None, [], None
 
     grounding = None
     if operation is not None:
@@ -92,7 +65,7 @@ def _plan(decision, observation, capabilities, close_commands, *, retry_arm=None
     if arm not in close_commands:
         raise ValueError(f"Use one of the declared arms: {ARM_NAMES}")
     if retry_arm is not None and arm != retry_arm:
-        raise ValueError(f"Correct the missed endpoint on {retry_arm} before moving the other arm")
+        raise ValueError(f"Complete TCP recovery on {retry_arm} before moving the other arm")
     if not isinstance(rows, list) or not rows:
         raise ValueError("Submit a nonempty list of actions")
     actions = []
@@ -108,10 +81,9 @@ def _plan(decision, observation, capabilities, close_commands, *, retry_arm=None
     if sum(action.name == "close_gripper" for action in actions) > 1:
         raise ValueError("Review a new observation before issuing another grasp")
     check_close_commands(actions, close_commands[arm], CLOSE_LIMIT)
-    retry_endpoint = any(action.name in ENDPOINT_RETRY_ACTIONS for action in actions)
-    if retry_arm is not None and (len(actions) != 1 or not retry_endpoint):
-        raise ValueError("Inspect the new images and submit a single TCP move to correct the endpoint")
-    return views, arm, actions, grounding, retry_endpoint
+    if retry_arm is not None:
+        check_tcp_recovery(actions)
+    return views, arm, actions, grounding
 
 
 class ScrewTightenPolicy:
@@ -130,7 +102,7 @@ class ScrewTightenPolicy:
             for name, spec in ACTION_SIGNATURES.items()
         }
         capabilities["operations"] = ["observe", "cap_align", "cap_turn"]
-        capabilities["endpoint_retry_actions"] = sorted(ENDPOINT_RETRY_ACTIONS)
+        capabilities["tcp_recovery_actions"] = sorted(TCP_ACTIONS.intersection(MODULES))
         write_json(self.channel / "capabilities.json", capabilities)
         write_json(self.channel / "instruction.json", dict(instruction=self.platform.task.task_info["prefix"]))
         views = TABLE_VIEWS
@@ -138,12 +110,13 @@ class ScrewTightenPolicy:
         index = 0
         while True:
             observation = session.observe(views)
-            retry_arm = session.endpoint_retry_arm
+            retry_arm = session.retry_arm
             if retry_arm is not None:
-                observation["endpoint_retry_arm"] = retry_arm
+                observation["tcp_retry_status"] = session.retry_pending
+                observation["tcp_retry_arm"] = retry_arm
             write_json(self.channel / f"observation_{index:03d}.json", observation)
             print(f"WAITING {index} sim={observation['sim_time_s']:.3f} {self.channel}", flush=True)
-            views, arm, actions, grounding, retry_endpoint = receive(
+            views, arm, actions, grounding = receive_validated(
                 self.channel / f"decision_{index:03d}.json",
                 lambda decision: _plan(decision, observation, capabilities, close_commands,
                                        retry_arm=retry_arm),
@@ -157,15 +130,14 @@ class ScrewTightenPolicy:
                 write_json(self.channel / f"grounding_{index:03d}.json", grounding)
             self.stability_observation = None
             results = session.execute_plan(actions, arm=arm,
-                                           measurement_id=observation["measurement_id"],
-                                           retry_endpoint=retry_endpoint)
+                                           measurement_id=observation["measurement_id"])
             close_commands[arm] += sum(row["action"] == "close_gripper" for row in results)
             write_json(self.channel / f"result_{index:03d}.json", results)
-            print([(row["arm"], row["action"], row["success"], row["stop_reason"]) for row in results],
+            print([(row["arm"], row["action"], row["status"], row["stop_reason"]) for row in results],
                   flush=True)
             if session.action_failed:
                 return
-            if len(actions) == 1 and actions[0].name == "hold" and all(
+            if results[-1]["success"] and len(actions) == 1 and actions[0].name == "hold" and all(
                     min(pose["gripper_opening"]) >= .94 for pose in observation["arms"].values()):
                 self.stability_observation = observation
             index += 1
@@ -178,7 +150,7 @@ class ScrewTightenPolicy:
             observation["stability_observation"] = previous
         write_json(self.channel / "review_observation.json", observation)
         print(f"WAITING REVIEW {self.channel}", flush=True)
-        return receive(self.channel / "review.json", lambda decision: _review(decision, observation))
+        return receive_validated(self.channel / "review.json", lambda decision: _review(decision, observation))
 
 
 def _review(decision, observation):
@@ -332,7 +304,7 @@ def main(argv=None):
                 allowed_control_modules=MODULES,
                 online_parameter_rules="Current reviewed RGB-D, measured arm state, public tool and prop dimensions. "
                                        "Specify arm, poses, velocities and holds or use grounded cap_align and cap_turn. "
-                                       "Correct a stable missed TCP endpoint on the same arm using a fresh observation.",
+                                       "After a TCP stop, recover on the same arm with a fresh observation and one TCP action.",
                 episode_seed_protocol=seed_protocol,
             ),
         )

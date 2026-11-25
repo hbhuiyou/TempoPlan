@@ -8,8 +8,8 @@ import time
 from robot_base.experiment import Experiment, ExperimentSpec
 from robot_base.io import write_json
 from robot_base.qualification import calibrate
-from robot_base.session import Action
-from tasks.workflow import check_close_commands, open_frozen, receive_review, report
+from robot_base.records import TCP_ACTIONS
+from tasks.workflow import open_frozen, receive_review, receive_task_plan, report
 
 ROOT = Path(__file__).resolve().parents[2]
 RESULTS = ROOT / 'results/base_autobio/thermal_open'
@@ -31,27 +31,24 @@ def receive(path):
 
 
 def policy(session):
-    write_json(CHANNEL / 'capabilities.json', session.capabilities())
+    capabilities = session.capabilities()
+    write_json(CHANNEL / 'capabilities.json',
+               {**capabilities, 'tcp_recovery_actions': sorted(TCP_ACTIONS.intersection(capabilities['actions']))})
     for index in range(80):
         obs = session.observe(['table_cam_front', 'table_cam_left'])
+        if session.retry_pending:
+            obs['tcp_retry_status'] = session.retry_pending
         write_json(CHANNEL / f'observation_{index:03d}.json', obs)
         print(f'WAITING {index} time={obs["sim_time_s"]:.3f} {CHANNEL}', flush=True)
         start = time.monotonic()
-        command = receive(CHANNEL / f'decision_{index:03d}.json')
-        if command.get('measurement_id') != obs['measurement_id']:
-            raise ValueError('Decision must name current measurement')
-        actual_images = {f['rgb'] for f in obs['cameras'].values()}
-        if not command.get('reason') or not command.get('viewed_images') or not set(command['viewed_images']) <= actual_images:
-            raise ValueError('Name current reviewed images and decision reason')
-        if command.get('finish'):
+        actions = receive_task_plan(CHANNEL / f'decision_{index:03d}.json', obs, session, CLOSE_LIMIT)
+        if actions is None:
             return
-        actions = [Action(row['name'], row.get('parameters', {})) for row in command['actions']]
-        check_close_commands(actions, session.grasp_attempts, CLOSE_LIMIT)
         result = session.execute_plan(actions, measurement_id=obs['measurement_id'])
         write_json(CHANNEL / f'result_{index:03d}.json', result)
         write_json(CHANNEL / f'decision_timing_{index:03d}.json',
                    dict(decision_and_action_wall_s=time.monotonic() - start))
-        print([(r['action'], r['success'], r.get('stop_reason')) for r in result], flush=True)
+        print([(r['action'], r['status'], r.get('stop_reason')) for r in result], flush=True)
         if session.action_failed:
             return
     raise RuntimeError('Maximum 80 observed decisions reached')

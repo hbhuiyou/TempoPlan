@@ -1,4 +1,5 @@
 """Two named arm controllers sharing one observation stream and clock."""
+from .records import ENDPOINT_RETRY_REQUIRED
 from .session import RobotSession
 
 
@@ -57,11 +58,19 @@ class DualRobotSession(RobotSession):
 
     @property
     def endpoint_retry_pending(self):
-        return self.endpoint_retry_arm is not None
+        return self.retry_pending == ENDPOINT_RETRY_REQUIRED
+
+    @property
+    def retry_pending(self):
+        return next((session.retry_pending for session in self._arms.values() if session.retry_pending), None)
+
+    @property
+    def retry_arm(self):
+        return next((name for name, session in self._arms.items() if session.retry_pending), None)
 
     @property
     def endpoint_retry_arm(self):
-        return next((name for name, session in self._arms.items() if session.endpoint_retry_pending), None)
+        return self.retry_arm if self.endpoint_retry_pending else None
 
     def observe(self, views=()):
         observation = super().observe(views)
@@ -71,7 +80,7 @@ class DualRobotSession(RobotSession):
     def execute(self, action, *, arm, measurement_id):
         return self.execute_plan([action], arm=arm, measurement_id=measurement_id)[0]
 
-    def execute_plan(self, actions, *, arm, measurement_id, retry_endpoint=False):
+    def execute_plan(self, actions, *, arm, measurement_id, retry_endpoint=False, retry_tracking=False):
         if self._closed or self.action_failed:
             raise RuntimeError("This episode cannot execute further actions")
         if arm not in self._arms:
@@ -79,11 +88,11 @@ class DualRobotSession(RobotSession):
         if (measurement_id, self._time()) != self._measurement:
             raise ValueError("A current, unused measurement_id is required for either arm")
         session = self._arms[arm]
-        if self.endpoint_retry_pending and not session.endpoint_retry_pending:
-            raise ValueError("Complete the endpoint correction on the same arm")
+        if self.retry_pending and not session.retry_pending:
+            raise ValueError("Complete TCP recovery on the same arm")
         session._measurement = self._measurement
         try:
-            reports = session.execute_plan(actions, measurement_id=measurement_id, retry_endpoint=retry_endpoint)
+            reports = session.execute_plan(actions, measurement_id=measurement_id)
             return [{**report, "arm": arm} for report in reports]
         finally:
             if session._measurement is None:

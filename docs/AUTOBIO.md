@@ -4,6 +4,14 @@
 
 每个 Agent 使用自己的独立目录。标定文件、观测、决策、成功回合与失败分析在本地生成。任务策略仅使用公共指令、当前审查过的图像、RGB-D 测量和自身机器人状态。平台侧原评估器负责最终任务判据。
 
+## 三个任务共用的 TCP 恢复流程
+
+热循环仪开盖、离心管转移和双臂拧盖全程启用同回合 TCP 恢复。收到 `result_XXX.json` 中的 `tracking_retry_required`、`endpoint_retry_required` 或 `tcp_retry_required` 时，当前动作已经停止，后续步骤暂停。下一轮 `observation_XXX.json` 的 `tcp_retry_status` 指明停止状态，双臂还提供 `tcp_retry_arm`。
+
+查看新 RGB-D 和实测 TCP，用当前 `measurement_id` 提交单独一条 `move_tcp_pose`、`move_relative`、`rotate_relative` 或 `hold`。双臂在原手臂上恢复。修正成功后按新观测继续尚未执行的步骤，已完成的闭爪、释放和保持依原记录计数。热循环仪的阶段计算助手可生成普通计划，恢复时直接写入只含单条动作的决策文件。
+
+轨迹位置超限报告实测误差和阈值。终点位置或姿态超差报告实测误差和稳定性。控制器收敛窗口耗尽、保持漂移和轨迹步数预算耗尽同样进入恢复。各任务原运动阈值和回合时限适用，平台运动保护、状态不可用和回合超时仍结束回合。回合结束时若仍有待恢复动作，按失败计分。正式放行核对恢复的停止反馈、新观测与动作完成记录。
+
 ## 热循环仪开盖
 
 首先在已检查有空载运动余量的场景中生成本地标定。
@@ -34,7 +42,7 @@ python -m tasks.thermal_open.decide 0 start --channel "$ATTEMPT/decisions" \
   --pixel U V --reason "当前图像中的定位与动作理由"
 ```
 
-完成后查看 `decisions/review_observation.json` 的图像，再写入 `decisions/review.json`，提供 `measurement_id`、实际查看的 `viewed_images`、`reason` 和 `verdict`。完整成功要求原评估器通过、无动作失败，并有释放、退出与稳定的最终视觉证据，全部在原 22.5 秒内。视觉来源记录为 `self_reviewed`。
+完成后查看 `decisions/review_observation.json` 的图像，再写入 `decisions/review.json`，提供 `measurement_id`、实际查看的 `viewed_images`、`reason` 和 `verdict`。完整成功要求原评估器通过、动作成功或已完成恢复，并有释放、退出与稳定的最终视觉证据，全部在原 22.5 秒内。视觉来源记录为 `self_reviewed`。
 
 ## 离心管转移
 
@@ -69,7 +77,7 @@ python -m tasks.screw_tighten.run status --directory results/my_screw
 
 运行器在每个回合自己的 `decisions/` 写入能力、公开指令和 `observation_XXX.json`。查看本轮 RGB 后，提交对应的 `decision_XXX.json`。公共动作填写 `measurement_id`、`viewed_images`、`reason`、`arm` 和 `actions`，其中 `arm` 取 `cap_arm` 或 `tube_arm`。动作条目使用公共动作名 `name` 和参数字典 `parameters`。相机名和动作参数见 `capabilities.json`。`observe` 可在不推进仿真时间的情况下切换视角；`cap_align` 和 `cap_turn` 可由当轮 RGB-D 选点生成盖臂动作。请原子写入决策文件。被拒绝的输入归档至同目录的 `*.rejected_*.json`，可按错误提示针对同一个观测重新提交。
 
-在拧盖任务全程，两只臂的 TCP 位姿、相对平移和相对旋转动作均可修正稳定的终点超差。此时原计划停在该动作，并在 `result_XXX.json` 保留实测误差。下一轮 `observation_XXX.json` 的 `endpoint_retry_arm` 指明待修正的手臂。用新图和新测量重算目标，单独发出同臂 TCP 校正动作，成功后再决定后续动作。校正使用原任务剩余时间，未校正便结束的回合计为失败。
+拧盖全程按[共用恢复流程](#三个任务共用的-tcp-恢复流程)处理 TCP 停止。恢复时根据新图决定使用同臂公共动作或盖臂的 `cap_align`、`cap_turn`。
 
 两臂释放并退离后，观察并单独执行至少 0.7 秒的 `hold`，再提交当前测量的 `finish: true`。终审使用 `review_observation.json` 中的新测量号。提交成功判据时同时提供终态的 `viewed_images` 和相同视角的静置前 `stability_images`。操作参数及终审格式见 [任务提示词](../tasks/screw_tighten/PROMPT.md)。
 

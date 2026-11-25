@@ -4,8 +4,8 @@ from pathlib import Path
 from robot_base.experiment import Experiment, ExperimentSpec
 from robot_base.qualification import calibrate
 from robot_base.io import write_json
-from robot_base.session import Action
-from tasks.workflow import check_close_commands, open_frozen, receive_review, report
+from robot_base.records import TCP_ACTIONS
+from tasks.workflow import open_frozen, receive_review, receive_task_plan, report
 ROOT=Path(__file__).resolve().parents[2]
 RESULTS=ROOT/'results/base_autobio/transfer_tube'
 RUN=RESULTS/'run'
@@ -18,19 +18,23 @@ def receive(path):
     while not path.exists(): time.sleep(.05)
     return json.loads(path.read_text())
 def policy(session):
-    write_json(CHANNEL/'capabilities.json',session.capabilities())
+    capabilities = session.capabilities()
+    write_json(CHANNEL / 'capabilities.json',
+               {**capabilities, 'tcp_recovery_actions': sorted(TCP_ACTIONS.intersection(capabilities['actions']))})
     for i in range(40):
-        obs=session.observe(['table_cam_front','table_cam_left']); write_json(CHANNEL/f'observation_{i:03d}.json',obs)
+        obs = session.observe(['table_cam_front', 'table_cam_left'])
+        if session.retry_pending:
+            obs['tcp_retry_status'] = session.retry_pending
+        write_json(CHANNEL / f'observation_{i:03d}.json', obs)
         print(f'WAITING {i} time={obs["sim_time_s"]:.3f} {CHANNEL}', flush=True)
-        d=receive(CHANNEL/f'decision_{i:03d}.json')
-        if d.get('measurement_id')!=obs['measurement_id']: raise ValueError('Current measurement required')
-        if not d.get('reason') or not d.get('viewed_images') or not set(d['viewed_images']) <= {c['rgb'] for c in obs['cameras'].values()}: raise ValueError('Current inspected image evidence required')
-        if d.get('finish'): return
-        actions = [Action(row['name'], row.get('parameters', {})) for row in d['actions']]
-        check_close_commands(actions, session.grasp_attempts, CLOSE_LIMIT)
-        r = session.execute_plan(actions, measurement_id=obs['measurement_id'])
-        write_json(CHANNEL/f'result_{i:03d}.json',r); print([(x['action'],x['success'],x.get('stop_reason')) for x in r],flush=True)
-        if session.action_failed:return
+        actions = receive_task_plan(CHANNEL / f'decision_{i:03d}.json', obs, session, CLOSE_LIMIT)
+        if actions is None:
+            return
+        result = session.execute_plan(actions, measurement_id=obs['measurement_id'])
+        write_json(CHANNEL / f'result_{i:03d}.json', result)
+        print([(row['action'], row['status'], row.get('stop_reason')) for row in result], flush=True)
+        if session.action_failed:
+            return
     raise RuntimeError('Decision limit')
 def review(observe):
     o=observe(['table_cam_front','table_cam_left']); write_json(CHANNEL/'review_observation.json',o); print('WAITING REVIEW',flush=True)

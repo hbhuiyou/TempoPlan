@@ -8,6 +8,9 @@ from . import records
 DEFAULT_EVIDENCE = ("experiment.json", "freeze.json", "summary.json", "episodes/")
 DEFAULT_CATEGORY_LABELS = {
     "time_limit": "达到任务时限仍未完成",
+    "endpoint_retry_required": "TCP 终点修正未完成",
+    "tracking_retry_required": "TCP 轨迹跟踪恢复未完成",
+    "tcp_retry_required": "TCP 动作恢复未完成",
     "task_evaluator": "原生任务判据未通过",
     "visual_review": "终态视觉审核未通过",
     "execution_error": "动作执行错误",

@@ -16,7 +16,7 @@ from robot_base.geometry import rotation
 from robot_base.io import sha256, write_json
 from robot_base.perception import point_from_pixel
 from robot_base.qualification import calibrate, verify_qualification
-from robot_base.records import ENDPOINT_RETRY_REQUIRED
+from robot_base.records import ENDPOINT_RETRY_REQUIRED, TCP_RETRY_REQUIRED, TRACKING_RETRY_REQUIRED
 from robot_base.session import Action, RobotSession
 from robot_base.testing import SimulatedPlatform, check_adapter_contract
 
@@ -60,20 +60,40 @@ class SessionTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "advanced simulation"):
             self.session.observe(["inspection"])
 
-    def test_missed_endpoint_requires_opt_in_and_measured_stability_to_retry(self):
+    def test_stable_and_unstable_endpoint_misses_both_allow_recovery(self):
         target = Action("move_tcp_pose", {"position_world_m": [.025, 0., .1],
                                          "quaternion_wxyz": [1., 0., 0., 0.]})
-        for enabled, joint_speed in ((False, 0.), (True, .1)):
-            with self.subTest(enabled=enabled, joint_speed=joint_speed):
+        for joint_speed in (0., .1):
+            with self.subTest(joint_speed=joint_speed):
                 session = RobotSession(self.arm, self.platform)
                 measured = ArmState(np.zeros(3), [1., 0., 0., 0.], joint_speed, [1.])
                 with patch.object(self.platform, "read_state", return_value=measured):
                     observation = session.observe()
-                    report, = session.execute_plan([target], measurement_id=observation["measurement_id"],
-                                                   retry_endpoint=enabled)
-                self.assertEqual(report["status"], "tracking_error")
-                self.assertTrue(session.action_failed)
-                self.assertFalse(session.endpoint_retry_pending)
+                    report = session.execute(target, measurement_id=observation["measurement_id"])
+                self.assertEqual(report["status"], ENDPOINT_RETRY_REQUIRED)
+                self.assertEqual(report["details"]["endpoint_stable"], joint_speed == 0.)
+                self.assertFalse(session.action_failed)
+                self.assertTrue(session.endpoint_retry_pending)
+
+    def test_settling_timeout_stops_only_the_tcp_action(self):
+        read_state = self.platform.read_state
+
+        def moving_joints():
+            state = read_state()
+            return ArmState(state.ee_position_world_m, state.ee_quaternion_wxyz, .1, state.gripper_opening)
+
+        motion = Action("move_relative", {"delta_world_m": [.005, 0., 0.]})
+        observation = self.session.observe()
+        with patch.object(self.platform, "read_state", side_effect=moving_joints):
+            report, = self.session.execute_plan([motion, Action("close_gripper", {})],
+                                                measurement_id=observation["measurement_id"])
+        self.assertEqual(report["status"], TCP_RETRY_REQUIRED)
+        self.assertEqual(report["stop_reason"], "settle_budget_exhausted")
+        self.assertFalse(self.session.action_failed)
+        self.assertEqual(self.session.grasp_attempts, 0)
+        observation = self.session.observe()
+        self.assertTrue(self.session.execute(motion, measurement_id=observation["measurement_id"])["success"])
+        self.assertIsNone(self.session.retry_pending)
 
     def test_limit_preserves_partial_pose_and_skips_later_actions(self):
         self.platform.limit_x = .025
@@ -231,7 +251,7 @@ class DualArmTests(unittest.TestCase):
         self.assertEqual(report["status"], "time_limit")
         self.assertEqual(self.session.grasp_attempts, 3)
 
-    def test_endpoint_retry_keeps_shared_deadline_and_platform_limits_terminal(self):
+    def test_tcp_recovery_keeps_shared_deadline_and_platform_limits_terminal(self):
         move = Action("move_tcp_pose", {"position_world_m": [.02, 0., .1],
                                        "quaternion_wxyz": [1., 0., 0., 0.]})
         for limit, expected in ((.00001, "motion_limit"), (None, "time_limit")):
@@ -241,11 +261,34 @@ class DualArmTests(unittest.TestCase):
                 session = DualRobotSession(self.arms, self.scene, allow_gripper=dict.fromkeys(self.arms, True),
                                            deadline_sim_s=.03)
                 measurement = session.observe()["measurement_id"]
-                report, = session.execute_plan([move], arm="fixture", measurement_id=measurement,
-                                               retry_endpoint=True)
+                report = session.execute(move, arm="fixture", measurement_id=measurement)
                 self.assertEqual(report["status"], expected)
                 self.assertTrue(session.action_failed)
                 self.assertFalse(session.endpoint_retry_pending)
+
+    def test_hold_drift_can_recover_on_the_same_arm(self):
+        hold = Action("hold", {"seconds": .01})
+        step = self.peer.step
+
+        def drift(command):
+            step(command)
+            self.peer.position[0] += .02
+
+        start = self.session.observe()["measurement_id"]
+        with patch.object(self.peer, "step", side_effect=drift):
+            stopped = self.session.execute(hold, arm="assembly", measurement_id=start)
+        self.assertEqual(stopped["status"], TCP_RETRY_REQUIRED)
+        self.assertIn("hold drift", stopped["stop_reason"])
+        self.assertFalse(self.session.action_failed)
+        self.assertEqual(self.session.retry_arm, "assembly")
+        with self.assertRaisesRegex(ValueError, "measurement_id"):
+            self.session.execute(hold, arm="assembly", measurement_id=start)
+        current = self.session.observe()["measurement_id"]
+        with self.assertRaisesRegex(ValueError, "same arm"):
+            self.session.execute(hold, arm="fixture", measurement_id=current)
+        self.assertTrue(self.session.execute(hold, arm="assembly", measurement_id=current)["success"])
+        self.assertIsNone(self.session.retry_pending)
+        self.assertAlmostEqual(self.scene.sim_time_s(), .02)
 
     def test_axial_step_uses_current_tcp_and_world_axis(self):
         action = axial_step(self.session.observe(), arm="assembly", axis_world=[0, 0, 2],
@@ -494,6 +537,57 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual(result["grasp_attempts"], 3)
         self.assertEqual(self.experiment.summary()["scored_tests"], 1)
 
+    def test_path_tracking_recovery_requires_a_fresh_observation_and_can_freeze(self):
+        move = Action("move_tcp_pose", {"position_world_m": [.03, 0., .1],
+                                       "quaternion_wxyz": TOOL["quaternion_wxyz"]})
+        retry = Action("move_relative", {"delta_world_m": [.005, 0., 0.],
+                                        "motion_context": "empty"})
+        close = Action("close_gripper", {})
+        step = self.platform.step
+        recover = False
+
+        def lag(command):
+            step(command)
+            self.platform.position[0] = -.05
+
+        def policy(session):
+            start = session.observe(["inspection"])["measurement_id"]
+            with patch.object(self.platform, "step", side_effect=lag):
+                missed, = session.execute_plan([move, close], measurement_id=start)
+            self.assertEqual(missed["status"], TRACKING_RETRY_REQUIRED)
+            self.assertEqual(session.retry_pending, TRACKING_RETRY_REQUIRED)
+            self.assertTrue(self.platform.stop_called)
+            self.assertEqual(session.grasp_attempts, 0)
+            if not recover:
+                return
+            with self.assertRaisesRegex(ValueError, "measurement_id"):
+                session.execute_plan([retry], measurement_id=start)
+            current = session.observe(["inspection"])["measurement_id"]
+            with self.assertRaisesRegex(ValueError, "single TCP action"):
+                session.execute_plan([retry, close], measurement_id=current)
+            corrected = session.execute(retry, measurement_id=current)
+            self.assertTrue(corrected["success"])
+            self.assertIsNone(session.retry_pending)
+
+        uncorrected = self.run_episode("development", "practice", policy=policy)
+        self.assertEqual(uncorrected["failure_category"], TRACKING_RETRY_REQUIRED)
+        self.assertIsNone(self.experiment.success_record())
+
+        recover = True
+        corrected = self.run_episode("development", "practice", policy=policy)
+        self.assertTrue(corrected["score"]["success_within_original_deadline"])
+        self.assertEqual(self.experiment.test_ready()["run"], corrected["run"])
+
+        attempt = self.experiment.directory / corrected["run"]
+        path = attempt / "events.jsonl"
+        events = [json.loads(line) for line in path.read_text().splitlines()]
+        missed = next(event for event in events if event.get("status") == TRACKING_RETRY_REQUIRED)
+        missed["details"]["path_position_error_m"] = 0.
+        path.write_text("".join(json.dumps(event) + "\n" for event in events))
+        write_json(attempt / "episode.json", {**corrected, "events_sha256": sha256(path)})
+        with self.assertRaisesRegex(ValueError, "path tracking limit was exceeded"):
+            self.experiment.test_ready()
+
     def test_dual_endpoint_correction_requires_new_observation_and_resolves_before_freeze(self):
         peer = SecondArm(self.platform)
         peer_arm = ContinuousController(peer, TOOL, gripper=peer)
@@ -543,9 +637,9 @@ class ExperimentTests(unittest.TestCase):
             current = session.observe(["inspection"])["measurement_id"]
             with self.assertRaisesRegex(ValueError, "same arm"):
                 session.execute_plan([move], arm="tube", measurement_id=current, retry_endpoint=True)
-            with self.assertRaisesRegex(ValueError, "pending endpoint correction"):
-                session.execute(Action("hold", {"seconds": .1}), arm="cap", measurement_id=current)
-            with self.assertRaisesRegex(ValueError, "single TCP move"):
+            with self.assertRaisesRegex(ValueError, "pending TCP recovery"):
+                session.execute(Action("close_gripper", {}), arm="cap", measurement_id=current)
+            with self.assertRaisesRegex(ValueError, "single TCP action"):
                 session.execute_plan(approach_plan, arm="cap", measurement_id=current, retry_endpoint=True)
             corrected, = session.execute_plan([move], arm="cap", measurement_id=current, retry_endpoint=True)
             self.assertTrue(corrected["success"])
@@ -568,9 +662,9 @@ class ExperimentTests(unittest.TestCase):
         attempt = experiment.directory / corrected["run"]
         events_file = attempt / "events.jsonl"
         events = events_file.read_text(encoding="utf-8").splitlines()
-        completed = next(index for index, line in enumerate(events)
-                         if (event := json.loads(line)).get("endpoint_retry_enabled") and event["success"])
-        events_file.write_text("\n".join(events[:completed]) + "\n", encoding="utf-8")
+        missed = next(index for index, line in enumerate(events)
+                      if json.loads(line).get("status") == ENDPOINT_RETRY_REQUIRED)
+        events_file.write_text("\n".join(events[:missed + 1]) + "\n", encoding="utf-8")
         write_json(attempt / "episode.json", {**corrected, "events_sha256": sha256(events_file)})
         with self.assertRaisesRegex(ValueError, "unresolved endpoint retry"):
             experiment.test_ready()

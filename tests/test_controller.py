@@ -4,7 +4,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from robot_base.adapter import ArmState, MotionLimitError
-from robot_base.controller import ContinuousController, MotionError
+from robot_base.controller import ContinuousController, PathTrackingError
 from robot_base.geometry import quaternion
 
 
@@ -61,8 +61,11 @@ class ContinuousControllerTests(unittest.TestCase):
     def test_path_protection_stops_adapter(self):
         adapter = SimulatedAdapter(follow=0.)
         controller = ContinuousController(adapter, TOOL)
-        with self.assertRaisesRegex(MotionError, "path position error"):
+        with self.assertRaisesRegex(PathTrackingError, "path position error") as failure:
             controller.move_tcp_pose([.12, 0, .1], [1, 0, 0, 0])
+        details = failure.exception.details
+        self.assertEqual(details["path_position_limit_m"], .04)
+        self.assertGreater(details["path_position_error_m"], .04)
         self.assertTrue(adapter.stopped)
 
     def test_adapter_failure_stops_motion(self):

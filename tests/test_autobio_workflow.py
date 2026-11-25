@@ -2,9 +2,10 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from robot_base.records import RecordError
+from robot_base.io import write_json
+from robot_base.records import RecordError, TRACKING_RETRY_REQUIRED
 from tasks.screw_tighten import run as screw
 from tasks.thermal_open import decide
 from tasks.thermal_open import run as thermal
@@ -34,6 +35,49 @@ class AutoBioWorkflowTests(unittest.TestCase):
         self.assertEqual(receive_review(reply, observation).evidence, ('b.png',))
         with self.assertRaisesRegex(ValueError, 'current measurement'):
             receive_review(dict(reply, measurement_id='old'), observation)
+
+    def test_single_arm_entries_observe_again_and_accept_one_recovery_action(self):
+        for task in (thermal, transfer):
+            with self.subTest(task=task.__name__), tempfile.TemporaryDirectory() as temporary:
+                channel = Path(temporary)
+                session = Mock(retry_pending=None, grasp_attempts=0, action_failed=False)
+                session.capabilities.return_value = {"actions": ["hold", "move_relative", "close_gripper"]}
+                session.observe.side_effect = [
+                    {"measurement_id": str(index), "sim_time_s": float(index),
+                     "cameras": {"front": {"rgb": f"frame_{index}.png"}}}
+                    for index in range(3)
+                ]
+
+                def execute(actions, *, measurement_id):
+                    self.assertEqual(len(actions), 1)
+                    if measurement_id == "0":
+                        session.retry_pending = TRACKING_RETRY_REQUIRED
+                        return [{"action": actions[0].name, "status": TRACKING_RETRY_REQUIRED,
+                                 "success": False, "stop_reason": "Path error"}]
+                    self.assertEqual(measurement_id, "1")
+                    self.assertEqual(actions[0].name, "hold")
+                    session.retry_pending = None
+                    return [{"action": "hold", "status": "completed", "success": True, "stop_reason": None}]
+
+                session.execute_plan.side_effect = execute
+
+                def decision(index, **command):
+                    write_json(channel / f"decision_{index:03d}.json", {
+                        "measurement_id": str(index), "viewed_images": [f"frame_{index}.png"],
+                        "reason": "Current observation", **command,
+                    })
+
+                decision(0, actions=[{"name": "move_relative", "parameters": {"delta_world_m": [.01, 0, 0]}}])
+                hold = {"name": "hold", "parameters": {"seconds": .1}}
+                decision(1, actions=[hold, {"name": "close_gripper"}])
+                decision(2, finish=True)
+                with patch.object(task, "CHANNEL", channel), patch("builtins.print"), \
+                        patch("tasks.workflow.time.sleep", side_effect=lambda _: decision(1, actions=[hold])):
+                    task.policy(session)
+
+                self.assertEqual(session.execute_plan.call_count, 2)
+                self.assertTrue((channel / "decision_001.rejected_000.json").is_file())
+                self.assertIn(TRACKING_RETRY_REQUIRED, (channel / "observation_001.json").read_text())
 
     def test_thermal_calculator_reuses_grounding_from_the_same_attempt(self):
         args = SimpleNamespace(stage='start', pixel=[1, 2], offset=[0, 0, 0], speed=.2,

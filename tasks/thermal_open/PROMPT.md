@@ -1,7 +1,7 @@
 # Strict original-deadline thermal cycler task
 
-Success requires native original check, no failed action, reviewed release and
-withdrawal and stability, ALL within 22.5 simulation seconds. Development also
+Success requires the native original check, completed TCP recovery where needed,
+and reviewed release, withdrawal and stability within 22.5 simulation seconds. Development also
 stops at 22.5s. Overtime never qualifies a first success or a freeze.
 
 Use only RobotSession capabilities, robot state and current reviewed RGB-D.
@@ -15,7 +15,12 @@ open_gripper, close_gripper, and adapter set_gripper_opening. Allowed online
 choices: approach waypoints, angle increments in lid[-1.9,0], latch[-.94,0],
 grasp frames1/2 (90deg local-x offset), speed(.01,.25] m/s, angular speed
 [.1,1.5]rad/s, gripper aperture[0,1], release order, hold times. Commands must
-remain within actual capabilities and stop on any failed action/protection.
+remain within actual capabilities. The TCP controller can stop an action with
+`tracking_retry_required`, `endpoint_retry_required`, or `tcp_retry_required`.
+Read the next observation, review its images, and submit one TCP move, rotation,
+or hold with the new measurement ID. Continue the unfinished steps after
+recovery and share the remaining task time. A platform protection, unavailable
+state, or episode timeout ends the attempt.
 
 Inspect shut lid and latch; approach, grip, lift latch and REVIEW. Finish unlock,
 release, retreat and REVIEW before another grasp. Grip lid via raised handle,
