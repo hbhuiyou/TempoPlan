@@ -69,7 +69,7 @@ python -m tasks.screw_tighten.run status --directory results/my_screw
 
 运行器在每个回合自己的 `decisions/` 写入能力、公开指令和 `observation_XXX.json`。查看本轮 RGB 后，提交对应的 `decision_XXX.json`。公共动作填写 `measurement_id`、`viewed_images`、`reason`、`arm` 和 `actions`，其中 `arm` 取 `cap_arm` 或 `tube_arm`。动作条目使用公共动作名 `name` 和参数字典 `parameters`。相机名和动作参数见 `capabilities.json`。`observe` 可在不推进仿真时间的情况下切换视角；`cap_align` 和 `cap_turn` 可由当轮 RGB-D 选点生成盖臂动作。请原子写入决策文件。被拒绝的输入归档至同目录的 `*.rejected_*.json`，可按错误提示针对同一个观测重新提交。
 
-`cap_align` 完成轨迹后，如果实测末端和夹爪稳定但终点超差，回合会保留 `endpoint_retry_required` 反馈并生成新观测。用最新图像重新对轴，校正成功后继续本回合。校正使用原任务剩余时间，未校正便结束的回合计为失败。
+在拧盖任务全程，两只臂的 TCP 位姿、相对平移和相对旋转动作均可修正稳定的终点超差。此时原计划停在该动作，并在 `result_XXX.json` 保留实测误差。下一轮 `observation_XXX.json` 的 `endpoint_retry_arm` 指明待修正的手臂。用新图和新测量重算目标，单独发出同臂 TCP 校正动作，成功后再决定后续动作。校正使用原任务剩余时间，未校正便结束的回合计为失败。
 
 两臂释放并退离后，观察并单独执行至少 0.7 秒的 `hold`，再提交当前测量的 `finish: true`。终审使用 `review_observation.json` 中的新测量号。提交成功判据时同时提供终态的 `viewed_images` 和相同视角的静置前 `stability_images`。操作参数及终审格式见 [任务提示词](../tasks/screw_tighten/PROMPT.md)。
 

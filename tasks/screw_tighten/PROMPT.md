@@ -8,7 +8,7 @@
 
 交互通道支持 `operation: "observe"`，可用 `next_views` 切换能力表中声明的相机，仿真时间保持不变。`cap_align` 和 `cap_turn` 从当前审核图像选取盖下缘的轴心与管口轴心，各自以 `parameters.cap` 和 `parameters.tube_rim` 提交。每组填写 `view` 和 `pixel: [u, v]`，可用 `depth_pixel` 指定同一表面上的有效深度点，用 `offset_world_m` 按公开尺寸修正表面点。对准填写 `clearance_m`。旋入填写 `clockwise_deg`（每段至多 120°），可选 `axial_feed_m`，默认按螺距计算。两种操作都允许指定 `speed_m_s` 和 `angular_speed_rad_s`，生成一条明确的盖臂 TCP 指令。通道保留定位证据和执行反馈。
 
-`cap_align` 报告 `endpoint_retry_required` 时，盖臂已停止，实测末端与夹爪稳定，但终点误差超限。查看下一轮图像与实测 TCP，必要时用 `observe` 换视角，然后用新测量重新提交 `cap_align`。对轴通过后才能继续旋入或执行其他动作。校正和最终核验共用原任务时限。轨迹、碰撞、关节速度、工作空间、超时及终点不稳定仍结束回合。
+两只臂的 `move_tcp_pose`、`move_relative`、`rotate_relative` 都支持终点校正，包括 `cap_align` 和 `cap_turn` 生成的动作。收到 `endpoint_retry_required` 时，该臂已停止，实测末端与夹爪稳定，原计划的后续动作没有执行。下一轮观测的 `endpoint_retry_arm` 指明待修正的机械臂。查看新图和实测 TCP，用新测量在同一只臂上单独提交一条 TCP 校正动作，必要时先用 `observe` 换视角。到位后按当前观测重新决定后续动作。校正和最终核验共用原任务时限。轨迹、碰撞、关节速度、工作空间、超时及终点不稳定仍结束回合。
 
 原始回合时限由 AutoBio 读取。两臂释放并退离后，从选定的台面视角取图，再单独执行 `hold`，参数 `seconds` 至少为 0.7。结束策略后，从新生成的 `review_observation.json` 读取终审测量号和图像。若确认盖在管口、两臂已退出且静置前后稳定，提交 `cap_on_tube_released_withdrawn_stable`，用 `viewed_images` 列出终态图像，用 `stability_images` 列出其中相同视角在静置前的图像。无法确认时提交 `goal_not_verified`。两种审核都记录理由。
 

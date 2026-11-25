@@ -13,7 +13,7 @@ from .adapter import (
     ObservationAdapter,
 )
 from .controller import ContinuousController, EndpointMotionError, MotionError
-from .records import ENDPOINT_RETRY_REQUIRED
+from .records import ENDPOINT_RETRY_ACTIONS, ENDPOINT_RETRY_REQUIRED
 
 
 @dataclass(frozen=True)
@@ -154,10 +154,11 @@ class RobotSession:
             raise ValueError("At least one action is required")
         if any(not isinstance(action, Action) or action.name not in self._actions for action in actions):
             raise ValueError("All actions must be supported by this session")
-        if self.endpoint_retry_pending and not retry_endpoint:
-            raise ValueError("Complete the pending endpoint correction before other actions")
-        if retry_endpoint and (len(actions) != 1 or actions[0].name != "move_tcp_pose" or not measurement_id):
-            raise ValueError("Endpoint correction requires one TCP move with a fresh observation")
+        if self.endpoint_retry_pending and (not retry_endpoint or len(actions) != 1
+                                           or actions[0].name not in ENDPOINT_RETRY_ACTIONS):
+            raise ValueError("Complete the pending endpoint correction with a single TCP move before other actions")
+        if retry_endpoint and (not measurement_id or not any(action.name in ENDPOINT_RETRY_ACTIONS for action in actions)):
+            raise ValueError("Endpoint correction requires a TCP move with a fresh observation")
         commands = []
         for action in actions:
             parameters = deepcopy(action.parameters)
@@ -171,15 +172,17 @@ class RobotSession:
                 raise ValueError("A current, unused measurement_id is required")
         self._measurement = None
 
+        plan_id = uuid4().hex if retry_endpoint else None
         results = []
         for command in commands:
-            report = self._execute(command, measurement_id, retry_endpoint=retry_endpoint)
+            report = self._execute(command, measurement_id, plan_id=plan_id)
             results.append(report)
             if not report["success"]:
                 break
         return results
 
-    def _execute(self, action, measurement_id, *, retry_endpoint=False):
+    def _execute(self, action, measurement_id, *, plan_id=None):
+        retry_endpoint = plan_id is not None and action.name in ENDPOINT_RETRY_ACTIONS
         started = start_pose = None
         details = {}
         status, reason = "completed", None
@@ -237,6 +240,8 @@ class RobotSession:
             "elapsed_sim_s": elapsed, "success": status == "completed",
             "status": status, "stop_reason": reason, "details": details,
         }
+        if plan_id is not None:
+            report["plan_id"] = plan_id
         if retry_endpoint:
             report["endpoint_retry_enabled"] = True
         self._endpoint_retry_pending = status == ENDPOINT_RETRY_REQUIRED

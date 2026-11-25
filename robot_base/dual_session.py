@@ -57,7 +57,11 @@ class DualRobotSession(RobotSession):
 
     @property
     def endpoint_retry_pending(self):
-        return any(session.endpoint_retry_pending for session in self._arms.values())
+        return self.endpoint_retry_arm is not None
+
+    @property
+    def endpoint_retry_arm(self):
+        return next((name for name, session in self._arms.items() if session.endpoint_retry_pending), None)
 
     def observe(self, views=()):
         observation = super().observe(views)
