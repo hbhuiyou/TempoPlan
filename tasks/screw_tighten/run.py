@@ -61,13 +61,15 @@ def _validate_evidence(decision, observation):
         raise ValueError("Supply the current measurement ID, reviewed RGB paths and decision rationale")
 
 
-def _plan(decision, observation, capabilities, close_commands):
+def _plan(decision, observation, capabilities, close_commands, *, alignment_pending=False):
     _validate_evidence(decision, observation)
     operation = decision.get("operation")
     if decision.get("finish") is True:
         if operation is not None or "actions" in decision:
             raise ValueError("A finish decision cannot contain actions")
-        return (), None, [], None
+        return (), None, [], None, False
+    if alignment_pending and operation not in {"observe", "cap_align"}:
+        raise ValueError("Inspect the new images and correct cap_align before issuing other motions")
     default_views = ALIGNMENT_VIEWS if operation in {"cap_align", "cap_turn"} else TABLE_VIEWS
     views = tuple(decision.get("next_views", default_views))
     if not views or len(views) != len(set(views)) or not set(views) <= set(capabilities["camera_views"]):
@@ -75,7 +77,7 @@ def _plan(decision, observation, capabilities, close_commands):
     if operation == "observe":
         if "actions" in decision:
             raise ValueError("An observe decision cannot contain actions")
-        return views, None, [], None
+        return views, None, [], None, False
 
     grounding = None
     if operation is not None:
@@ -105,7 +107,7 @@ def _plan(decision, observation, capabilities, close_commands):
     if sum(action.name == "close_gripper" for action in actions) > 1:
         raise ValueError("Review a new observation before issuing another grasp")
     check_close_commands(actions, close_commands[arm], CLOSE_LIMIT)
-    return views, arm, actions, grounding
+    return views, arm, actions, grounding, operation == "cap_align"
 
 
 class ScrewTightenPolicy:
@@ -131,11 +133,15 @@ class ScrewTightenPolicy:
         index = 0
         while True:
             observation = session.observe(views)
+            alignment_pending = session.endpoint_retry_pending
+            if alignment_pending:
+                observation["alignment_retry_required"] = True
             write_json(self.channel / f"observation_{index:03d}.json", observation)
             print(f"WAITING {index} sim={observation['sim_time_s']:.3f} {self.channel}", flush=True)
-            views, arm, actions, grounding = receive(
+            views, arm, actions, grounding, retry_endpoint = receive(
                 self.channel / f"decision_{index:03d}.json",
-                lambda decision: _plan(decision, observation, capabilities, close_commands),
+                lambda decision: _plan(decision, observation, capabilities, close_commands,
+                                       alignment_pending=alignment_pending),
             )
             if arm is None and views == ():
                 return
@@ -146,7 +152,8 @@ class ScrewTightenPolicy:
                 write_json(self.channel / f"grounding_{index:03d}.json", grounding)
             self.stability_observation = None
             results = session.execute_plan(actions, arm=arm,
-                                           measurement_id=observation["measurement_id"])
+                                           measurement_id=observation["measurement_id"],
+                                           retry_endpoint=retry_endpoint)
             close_commands[arm] += sum(row["action"] == "close_gripper" for row in results)
             write_json(self.channel / f"result_{index:03d}.json", results)
             print([(row["arm"], row["action"], row["success"], row["stop_reason"]) for row in results],

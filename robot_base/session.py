@@ -12,7 +12,8 @@ from .adapter import (
     ContactAdapter, ForceAdapter, ForceCommand, InfrastructureError, MotionLimitError,
     ObservationAdapter,
 )
-from .controller import ContinuousController, MotionError
+from .controller import ContinuousController, EndpointMotionError, MotionError
+from .records import ENDPOINT_RETRY_REQUIRED
 
 
 @dataclass(frozen=True)
@@ -46,6 +47,7 @@ class RobotSession:
         self._measurement = None
         self._grasp_attempts = 0
         self.action_failed = False
+        self._endpoint_retry_pending = False
         self._closed = False
         self._actions = {name: getattr(self._arm, name) for name in arm.capabilities()["actions"]
                          if name != "read_tcp_pose"}
@@ -68,6 +70,10 @@ class RobotSession:
     def grasp_attempts(self):
         """Number of close commands sent to the controller in this episode."""
         return self._grasp_attempts
+
+    @property
+    def endpoint_retry_pending(self):
+        return self._endpoint_retry_pending
 
     def close(self):
         """Expire action access when the owning episode has ended."""
@@ -139,7 +145,7 @@ class RobotSession:
     def execute(self, action: Action, *, measurement_id=None):
         return self.execute_plan([action], measurement_id=measurement_id)[0]
 
-    def execute_plan(self, actions, *, measurement_id=None):
+    def execute_plan(self, actions, *, measurement_id=None, retry_endpoint=False):
         """Run explicitly supplied actions in order. Stop at the first failed action."""
         if self._closed or self.action_failed:
             raise RuntimeError("This episode cannot execute further actions")
@@ -148,6 +154,10 @@ class RobotSession:
             raise ValueError("At least one action is required")
         if any(not isinstance(action, Action) or action.name not in self._actions for action in actions):
             raise ValueError("All actions must be supported by this session")
+        if self.endpoint_retry_pending and not retry_endpoint:
+            raise ValueError("Complete the pending endpoint correction before other actions")
+        if retry_endpoint and (len(actions) != 1 or actions[0].name != "move_tcp_pose" or not measurement_id):
+            raise ValueError("Endpoint correction requires one TCP move with a fresh observation")
         commands = []
         for action in actions:
             parameters = deepcopy(action.parameters)
@@ -163,13 +173,13 @@ class RobotSession:
 
         results = []
         for command in commands:
-            report = self._execute(command, measurement_id)
+            report = self._execute(command, measurement_id, retry_endpoint=retry_endpoint)
             results.append(report)
             if not report["success"]:
                 break
         return results
 
-    def _execute(self, action, measurement_id):
+    def _execute(self, action, measurement_id, *, retry_endpoint=False):
         started = start_pose = None
         details = {}
         status, reason = "completed", None
@@ -194,6 +204,10 @@ class RobotSession:
             status, reason = "motion_limit", str(exc)
         except _SimulationDeadline as exc:
             status, reason = "time_limit", str(exc)
+        except EndpointMotionError as exc:
+            details = exc.details
+            status = ENDPOINT_RETRY_REQUIRED if retry_endpoint and details["endpoint_stable"] else "tracking_error"
+            reason = str(exc)
         except MotionError as exc:
             status, reason = "tracking_error", str(exc)
         except InfrastructureError as exc:
@@ -208,12 +222,12 @@ class RobotSession:
             elapsed = finished - started if started is not None else None
             if elapsed is not None and elapsed < 0:
                 raise RuntimeError("Platform simulation time moved backwards")
-            if (status == "completed" and self._deadline_sim_s is not None and
+            if (status in {"completed", ENDPOINT_RETRY_REQUIRED} and self._deadline_sim_s is not None and
                     finished > self._deadline_sim_s + 1e-9):
                 status, reason = "time_limit", "Platform action exceeded the episode budget"
         except Exception as exc:
             elapsed = None
-            if status == "completed":
+            if status in {"completed", ENDPOINT_RETRY_REQUIRED}:
                 status = "state_unavailable"
             reason = f"{reason}; final state unavailable: {exc}" if reason else str(exc)
         report = {
@@ -223,7 +237,10 @@ class RobotSession:
             "elapsed_sim_s": elapsed, "success": status == "completed",
             "status": status, "stop_reason": reason, "details": details,
         }
-        if not report["success"]:
+        if retry_endpoint:
+            report["endpoint_retry_enabled"] = True
+        self._endpoint_retry_pending = status == ENDPOINT_RETRY_REQUIRED
+        if not report["success"] and not self._endpoint_retry_pending:
             self.action_failed = True
         self._emit(report)
         if status == "infrastructure_error":

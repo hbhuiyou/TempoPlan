@@ -14,6 +14,15 @@ class MotionError(RuntimeError):
     """A motion reached a protection limit or failed to reach the endpoint."""
 
 
+class EndpointMotionError(MotionError):
+    """The trajectory finished but its measured endpoint missed the limit."""
+
+    def __init__(self, details):
+        super().__init__(f"TCP endpoint error {details['endpoint_error_m']:.4f} m, "
+                         f"{details['orientation_error_rad']:.4f} rad")
+        self.details = details
+
+
 def _position(value):
     array = np.asarray(value, dtype=float)
     if array.shape != (3,) or not np.isfinite(array).all():
@@ -235,12 +244,10 @@ class ContinuousController:
                     break
                 self._step(hold)
                 state = self.adapter.read_state()
-            if error > self.contract.endpoint_position_limit_m or angle_error > self.contract.endpoint_angle_limit_rad:
-                raise MotionError(f"TCP endpoint error {error:.4f} m, {angle_error:.4f} rad")
         finally:
             self.adapter.stop_motion()
 
-        return {
+        result = {
             "endpoint_error_m": error,
             "orientation_error_rad": angle_error,
             "trajectory_s": len(samples) * self.dt,
@@ -250,3 +257,6 @@ class ContinuousController:
             "samples": samples,
             "settling": settling,
         }
+        if error > self.contract.endpoint_position_limit_m or angle_error > self.contract.endpoint_angle_limit_rad:
+            raise EndpointMotionError({**result, "endpoint_stable": monitor.is_stable()})
+        return result

@@ -392,7 +392,8 @@ class Experiment:
                     event["recorded_utc"] = _utc(time.time())
                     with (directory / "events.jsonl").open("a", encoding="utf-8") as stream:
                         stream.write(json.dumps(event, ensure_ascii=False, allow_nan=False, default=json_default) + "\n")
-                    if event["event"] == "action" and not event["success"]:
+                    if (event["event"] == "action" and not event["success"]
+                            and event["status"] != records.ENDPOINT_RETRY_REQUIRED):
                         episode.update(failure_category=event["status"], reason=event["stop_reason"])
 
                 options = dict(
@@ -404,6 +405,10 @@ class Experiment:
                 else:
                     session = RobotSession(arm, platform, force=force, contacts=contacts, **options)
                 policy(session)
+                if session.endpoint_retry_pending:
+                    episode.update(failure_category=records.ENDPOINT_RETRY_REQUIRED,
+                                   reason="The episode ended before the endpoint was corrected")
+                action_error = session.action_failed or session.endpoint_retry_pending
                 before_evaluation = float(platform.sim_time_s())
                 elapsed = before_evaluation - initial_sim_s
                 if not math.isfinite(elapsed) or elapsed < 0:
@@ -427,7 +432,7 @@ class Experiment:
                         episode["policy"] != _policy_identity(policy, spec.policy_config)):
                     raise ValueError("Experiment conditions or sources changed during execution")
                 score = score_episode(
-                    evaluator_passed=native["passed"], action_error=session.action_failed,
+                    evaluator_passed=native["passed"], action_error=action_error,
                     elapsed_sim_s=elapsed, original_deadline_s=spec.original_deadline_s,
                     visual_verdict=visual.verdict, required_verdict=spec.required_verdict,
                     visual_evidence=evidence, review_source=visual.source,
@@ -437,7 +442,7 @@ class Experiment:
                                visual_evidence_sha256=hashes, events_sha256=events_digest)
                 if not episode["score"]["deadline_met"]:
                     episode.update(failure_category="time_limit", reason="Original task deadline exceeded")
-                elif not session.action_failed and not episode["score"]["success_within_original_deadline"]:
+                elif not action_error and not episode["score"]["success_within_original_deadline"]:
                     if not native["passed"]:
                         episode.update(failure_category="task_evaluator", reason=native.get("reason"))
                     else:
