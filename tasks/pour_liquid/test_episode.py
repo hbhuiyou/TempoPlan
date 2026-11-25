@@ -3,8 +3,9 @@ import argparse
 import json
 import os
 from pathlib import Path
-import sys
 import traceback
+
+from tasks import load_labutopia
 
 
 def main():
@@ -15,7 +16,7 @@ def main():
     parser.add_argument("--casebook", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    from task.pour_liquid.test_batch import verify_experiment
+    from tasks.pour_liquid.test_batch import verify_experiment
 
     experiment, definition = verify_experiment(args.experiment)
     if args.layout not in definition["spec"]["test_layouts"]:
@@ -25,10 +26,7 @@ def main():
         raise ValueError(f"Seed mismatch for {args.layout}: {args.seed} != {expected_seed}")
     args.output.mkdir(parents=True, exist_ok=False)
     repo = Path(os.environ.get("LABUTOPIA_REPO", "/root/LabUtopia")).resolve()
-    sys.path.insert(0, str(repo))
-    from importlib import import_module
-    for namespace in ("utils", "tasks", "factories", "robots"):
-        import_module(namespace)
+    load_labutopia(repo)
     from isaacsim import SimulationApp
 
     app = SimulationApp({
@@ -42,9 +40,9 @@ def main():
         ],
     })
     try:
-        from task.pour_liquid.experiment import controller
-        from task.pour_liquid.platform import LAYOUTS, PourPlatform
-        from task.pour_liquid.policy import configure_case_memory, policy, review
+        from tasks.pour_liquid.experiment import controller
+        from tasks.pour_liquid.platform import LAYOUTS, PourPlatform
+        from tasks.pour_liquid.policy import configure_case_memory, policy, review
         from robot_base.io import write_json
         LAYOUTS[args.layout] = args.seed
         casebook = json.loads(args.casebook.read_text())

@@ -11,7 +11,7 @@ from robot_base.preflight import inspect_platform
 from robot_base.qualification import calibrate, verify_qualification
 from robot_base.report import write_task_report
 
-from task.pour_liquid.platform import LAYOUTS, VIEWS
+from tasks.pour_liquid.platform import LAYOUTS, VIEWS
 
 ROOT = Path(__file__).resolve().parents[2]
 DEVELOPMENT = "dev_00"
@@ -53,7 +53,7 @@ def run(platform, args):
         print("POUR_CALIBRATION_OK", flush=True)
         return
 
-    from task.pour_liquid.policy import policy, review
+    from tasks.pour_liquid.policy import policy, review
 
     calibration = args.calibration
     tool_path = calibration / "tool.json"
@@ -97,10 +97,10 @@ def run(platform, args):
     if args.experiment.exists():
         experiment = Experiment(args.experiment, ROOT)
     else:
-        sources = [ROOT / "task/__init__.py", *ROOT.glob("task/pour_liquid/*.py"), ROOT / "task/pour_liquid/run.sh",
-                   ROOT / "task/shake/__init__.py",
-                   ROOT / "task/shake/platform.py", ROOT / "task/shake/protocol.py",
-                   ROOT / "task/shake/experiment.plan.json", ROOT / "task/shake/vision.py",
+        sources = [ROOT / "tasks/__init__.py", *ROOT.glob("tasks/pour_liquid/*.py"), ROOT / "tasks/pour_liquid/run.sh",
+                   ROOT / "tasks/shake/__init__.py",
+                   ROOT / "tasks/shake/platform.py", ROOT / "tasks/shake/protocol.py",
+                   ROOT / "tasks/shake/experiment.plan.json", ROOT / "tasks/shake/vision.py",
                    *ROOT.glob("robot_base/*.py"), tool_path.resolve()]
         experiment = Experiment.create(args.experiment, ROOT, spec, source_files=sources,
                                        qualification=calibration / "qualification/qualification.json")

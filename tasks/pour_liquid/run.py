@@ -1,10 +1,10 @@
 """Launch a development episode or calibrate the LabUtopia Level-2 Pour Liquid task."""
 import argparse
-from importlib import import_module
 import os
 from pathlib import Path
-import sys
 import traceback
+
+from tasks import load_labutopia
 
 
 def main():
@@ -18,9 +18,7 @@ def main():
         parser.error("Development requires --experiment and --calibration")
     args.output.mkdir(parents=True, exist_ok=False)
     repo = Path(os.environ.get("LABUTOPIA_REPO", "/root/LabUtopia")).resolve()
-    sys.path.insert(0, str(repo))
-    for namespace in ("utils", "tasks", "factories", "robots"):
-        import_module(namespace)
+    load_labutopia(repo)
     from isaacsim import SimulationApp
 
     app = SimulationApp({
@@ -34,8 +32,8 @@ def main():
         ],
     })
     try:
-        from task.pour_liquid.experiment import run
-        from task.pour_liquid.platform import PourPlatform
+        from tasks.pour_liquid.experiment import run
+        from tasks.pour_liquid.platform import PourPlatform
         run(PourPlatform(repo), args)
     except Exception:
         (args.output / "error.txt").write_text(traceback.format_exc())

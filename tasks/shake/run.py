@@ -3,10 +3,9 @@ import argparse
 import faulthandler
 from pathlib import Path
 import os
-import sys
 import traceback
 
-
+from tasks import load_labutopia
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -25,14 +24,10 @@ def main():
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     repo = Path(os.environ.get("LABUTOPIA_REPO", "/root/LabUtopia")).resolve()
-    # Import the upstream namespace packages before Kit adds a conflicting utils package.
-    sys.path.insert(0, str(repo))
-    import importlib
-    for package in ("utils", "tasks", "factories", "robots"):
-        importlib.import_module(package)
+    load_labutopia(repo)
 
     faulthandler.dump_traceback_later(100, repeat=True)
-    from task.shake.protocol import PLAN
+    from tasks.shake.protocol import PLAN
     from isaacsim import SimulationApp
     app = SimulationApp({
         "headless": True, "sync_loads": False, "limit_cpu_threads": 8,
@@ -44,12 +39,12 @@ def main():
                        str(PLAN["platform"]["render_configuration"]["skip_material_loading"]).lower()],
     })
     try:
-        from task.shake.platform import ShakePlatform
+        from tasks.shake.platform import ShakePlatform
         platform = ShakePlatform(repo)
         if args.phase == "inspect":
             platform.inspect(output)
         else:
-            from task.shake.experiment import run_phase
+            from tasks.shake.experiment import run_phase
             run_phase(platform, args, output)
     except Exception:
         (output / "error.txt").write_text(traceback.format_exc())

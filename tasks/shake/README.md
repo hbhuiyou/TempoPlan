@@ -65,20 +65,20 @@
 
 本任务只依赖仓库内已提交的代码与预登记文件：
 
-- [任务实现](.)：`task/shake/experiment.py`（生命周期、判据与预算）、`task/shake/platform.py`（原生 `ShakeTaskController` 判据调用）、`task/shake/vision.py`。
+- [任务实现](.)：`tasks/shake/experiment.py`（生命周期、判据与预算）、`tasks/shake/platform.py`（原生 `ShakeTaskController` 判据调用）、`tasks/shake/vision.py`。
 - [预登记文件](experiment.plan.json)：根种子 42、子种子 SHA-256 派生规则、冻结范围、预算与审核来源。
 - 作者的开发日志、首次成功回合、终态图像、标定探针、`experiment_v5/freeze.json`、30 轮汇总和 `test_25` 失败记录都在作者本地 `results/level1_shake/`，**未随仓库发布，无法从仓库核验**；上文的 30/30 与 29/30 仅作历史记录。
 
 复跑步骤（每一步写进自己的目录，开发回合数不限，失败回合保留）：
 
 ```bash
-python -m task.shake.run calibrate --output results/<your_exp>/calibration
-python -m task.shake.run development \
+python -m tasks.shake.run calibrate --output results/<your_exp>/calibration
+python -m tasks.shake.run development \
   --experiment results/<your_exp>/experiment \
   --qualification results/<your_exp>/calibration/qualification/qualification.json \
   --tool results/<your_exp>/calibration/tool.json \
   --output results/<your_exp>/dev_00
-python -m task.shake.run test \
+python -m tasks.shake.run test \
   --experiment results/<your_exp>/experiment \
   --qualification results/<your_exp>/calibration/qualification/qualification.json \
   --tool results/<your_exp>/calibration/tool.json \
@@ -99,6 +99,6 @@ python -m task.shake.run test \
 
 已直接核对 `/root/LabUtopia` 当前源码。`config/level1_shake.yaml` 的烧杯位置范围为 x=`[0.19, 0.34]`、y=`[-0.075, 0.075]`，即 15 cm × 15 cm，和论文实验协议描述一致。`tasks/shake_task.py` 显式把任务上限设为 2,000 个物理步；当前仿真步长 1/60 秒，对应 33.33 秒。
 
-论文的 Level-1 Shake 原子任务描述三次完整左右摇动并回到摇动初始位置；通用评估协议要求最终状态连续稳定 2 秒。当前 `ShakeTaskController.is_success()` 实际按 5 次位移事件（每次需至少 5 cm）计数，并要求 60 个稳定样本（本仿真约 1 秒），`task/shake/platform.py` 的正式判据调用这一原生函数。因此，随机布局范围已对齐，但动作计数和保持时间不能据现有记录宣称与论文逐项一致。论文中 Shake Beaker 的“抬升超过 20 cm”是 Level-2 复合任务条件，不应混作 Level-1 原子任务设置。
+论文的 Level-1 Shake 原子任务描述三次完整左右摇动并回到摇动初始位置；通用评估协议要求最终状态连续稳定 2 秒。当前 `ShakeTaskController.is_success()` 实际按 5 次位移事件（每次需至少 5 cm）计数，并要求 60 个稳定样本（本仿真约 1 秒），`tasks/shake/platform.py` 的正式判据调用这一原生函数。因此，随机布局范围已对齐，但动作计数和保持时间不能据现有记录宣称与论文逐项一致。论文中 Shake Beaker 的“抬升超过 20 cm”是 Level-2 复合任务条件，不应混作 Level-1 原子任务设置。
 
 当前测试口径按用户决定直接使用 LabUtopia 原生评分器，不增加论文判据评分，也不修改原生评分逻辑。单列的集成成功率还要求动作收敛无错误和视觉审核通过。上面的差异限定复现结论：本批原生任务判据 30/30 通过，集成完整成功率 29/30；不声称原生计分细节与论文文字完全一致。结果来自零样本 RGB-D 几何策略，未加载模型权重或数据集。

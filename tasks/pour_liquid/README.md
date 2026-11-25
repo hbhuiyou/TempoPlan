@@ -82,7 +82,7 @@
 
 本任务只依赖仓库内已提交的代码与运行时预登记：
 
-- [任务实现](.)：`task/pour_liquid/experiment.py`（预登记：根种子 42、`test_00`–`test_29`、SHA-256 派生规则）、`task/pour_liquid/test_batch.py`（正式批次入口）、`task/pour_liquid/policy.py`。
+- [任务实现](.)：`tasks/pour_liquid/experiment.py`（预登记：根种子 42、`test_00`–`test_29`、SHA-256 派生规则）、`tasks/pour_liquid/test_batch.py`（正式批次入口）、`tasks/pour_liquid/policy.py`。
 - [正式批次入口](test_batch.py)：`--experiment` 必填，案例默认取本实验自己的开发回合；`--development-reference` 仅在显式复用外部开发档案时使用。
 - [兼容启动器](launch_v13_batch.py)：只做参数转发，同样要求 `--experiment`。
 - 作者的开发日志、首次成功回合、倾转/回正画面、`experiment_v13/test_manifest.json`、`native_summary.json` 和每回合决策都在作者本地 `results/level2_pour_liquid/`，**未随仓库发布，无法从仓库核验**；上文的 10/30 仅作历史记录。
@@ -90,12 +90,12 @@
 复跑步骤（开发回合数不限，失败保留；冻结发生在首次完整成功时）：
 
 ```bash
-python -m task.pour_liquid.run calibrate --output results/<your_exp>/calibration
-python -m task.pour_liquid.run development \
+python -m tasks.pour_liquid.run calibrate --output results/<your_exp>/calibration
+python -m tasks.pour_liquid.run development \
   --experiment results/<your_exp>/experiment \
   --calibration results/<your_exp>/calibration \
   --output results/<your_exp>/dev_00
-python -m task.pour_liquid.test_batch --experiment results/<your_exp>/experiment
+python -m tasks.pour_liquid.test_batch --experiment results/<your_exp>/experiment
 ```
 
 `test_batch` 要求该实验目录已有 `freeze.json` 和首次完整成功，否则拒绝开跑；它把 `test_manifest.json`、`native_summary.json`、每回合 `episode.json` 和案例引用写进你自己的实验目录。正式批次使用 `ISAAC_SIM_PYTHON` 指定解释器（默认 `/root/isaacsim/python.sh`）。

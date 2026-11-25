@@ -3,7 +3,7 @@
   "platform": {
     "name": "LabUtopia",
     "sdk_version": "Isaac Sim 5.1",
-    "adapter_revision": "task/shake/platform.py",
+    "adapter_revision": "tasks/shake/platform.py",
     "render_configuration": {
       "skip_material_loading": true,
       "reason": "Native MDL renderer blocked while refreshing the Lab_003 scene on this host"

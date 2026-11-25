@@ -4,8 +4,8 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from task.pour_liquid import test_batch
-from task.pour_liquid.case_memory import build_casebook, load_development_cases
+from tasks.pour_liquid import test_batch
+from tasks.pour_liquid.case_memory import build_casebook, load_development_cases
 
 
 def write(path, data):

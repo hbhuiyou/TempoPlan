@@ -8,7 +8,7 @@ from robot_base.experiment import VisualReview
 from robot_base.geometry import quaternion, rotation
 from robot_base.session import Action
 
-from task.shake.vision import held_beaker, locate_beaker
+from tasks.shake.vision import held_beaker, locate_beaker
 
 
 def policy(session):
