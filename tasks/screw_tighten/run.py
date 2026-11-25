@@ -1,18 +1,21 @@
 """Develop and evaluate AutoBio's original screw-tighten task."""
 import argparse
+from dataclasses import replace
+from inspect import signature
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import time
 
 from robot_base.controller import ContinuousController
-from robot_base.experiment import Experiment, ExperimentSpec, VisualReview
+from robot_base.experiment import Experiment, ExperimentSpec
 from robot_base.geometry import rotation
 from robot_base.io import sha256, write_json
 from robot_base.motion import MotionContract
 from robot_base.qualification import calibrate, verify_qualification
 from robot_base.session import Action
-from tasks.workflow import check_close_commands, open_frozen, report
+from tasks.screw_tighten.geometry import cap_motion
+from tasks.workflow import check_close_commands, open_frozen, receive_review, report
 
 ROOT = Path(__file__).resolve().parents[2]
 RESULTS = ROOT / "results/base_autobio/screw_tighten"
@@ -21,24 +24,94 @@ VERDICT = "cap_on_tube_released_withdrawn_stable"
 TOOL = dict(position_m=[.013, 0., -.0004], quaternion_wxyz=[1., 0., 0., 0.])
 MODULES = ("move_tcp_pose", "move_relative", "rotate_relative", "open_gripper", "close_gripper", "hold")
 TABLE_VIEWS = ("table_cam_front", "table_cam_left")
+ALIGNMENT_VIEWS = ("table_cam_front", "1/aloha:wrist_cam_left")
 CLOSE_LIMIT = 6
+STABILITY_HOLD_S = .7
+FAILED_VERDICT = "goal_not_verified"
+ACTION_SIGNATURES = {name: signature(getattr(ContinuousController, name)) for name in MODULES}
 
 
-def receive(path, observation):
-    while not path.exists():
-        time.sleep(.05)
-    message = json.loads(path.read_text(encoding="utf-8"))
+def receive(path, validate):
+    """Archive rejected input and allow correction while the same observation is live."""
+    rejected = 0
+    while True:
+        while not path.exists():
+            time.sleep(.05)
+        try:
+            message = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(message, dict):
+                raise ValueError("Submit a JSON object")
+            return validate(message)
+        except (ValueError, TypeError, KeyError, OSError) as exc:
+            archived = path.with_name(f"{path.stem}.rejected_{rejected:03d}.json")
+            write_json(archived.with_suffix(".error.json"), {"error": str(exc)})
+            path.replace(archived)
+            print(f"REJECTED {path.name}: {exc}. Resubmit {path}", flush=True)
+            rejected += 1
+
+
+def _validate_evidence(decision, observation):
+    images = decision.get("viewed_images")
     paths = {camera["rgb"] for camera in observation["cameras"].values()}
-    images = message.get("viewed_images", [])
-    if (message.get("measurement_id") != observation["measurement_id"] or not images
-            or not set(images) <= paths or not str(message.get("reason", "")).strip()):
-        raise ValueError("Supply the current measurement ID, reviewed image paths and decision rationale")
-    return message
+    reason = decision.get("reason")
+    if (decision.get("measurement_id") != observation["measurement_id"]
+            or not isinstance(images, list) or not images
+            or any(not isinstance(path, str) or path not in paths for path in images)
+            or not isinstance(reason, str) or not reason.strip()):
+        raise ValueError("Supply the current measurement ID, reviewed RGB paths and decision rationale")
+
+
+def _plan(decision, observation, capabilities, close_commands):
+    _validate_evidence(decision, observation)
+    operation = decision.get("operation")
+    if decision.get("finish") is True:
+        if operation is not None or "actions" in decision:
+            raise ValueError("A finish decision cannot contain actions")
+        return (), None, [], None
+    default_views = ALIGNMENT_VIEWS if operation in {"cap_align", "cap_turn"} else TABLE_VIEWS
+    views = tuple(decision.get("next_views", default_views))
+    if not views or len(views) != len(set(views)) or not set(views) <= set(capabilities["camera_views"]):
+        raise ValueError(f"Select distinct camera views from {capabilities['camera_views']}")
+    if operation == "observe":
+        if "actions" in decision:
+            raise ValueError("An observe decision cannot contain actions")
+        return views, None, [], None
+
+    grounding = None
+    if operation is not None:
+        if "actions" in decision or decision.get("arm", "cap_arm") != "cap_arm":
+            raise ValueError("A cap operation controls cap_arm and must be submitted on its own")
+        arm = "cap_arm"
+        action, grounding = cap_motion(
+            observation, operation, decision["parameters"], decision["viewed_images"])
+        rows = [action]
+    else:
+        arm = decision["arm"]
+        rows = decision["actions"]
+    if arm not in close_commands:
+        raise ValueError(f"Use one of the declared arms: {ARM_NAMES}")
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("Submit a nonempty list of actions")
+    actions = []
+    for row in rows:
+        if not isinstance(row, dict) or row["name"] not in ACTION_SIGNATURES:
+            raise ValueError(f"Use one of the declared actions: {MODULES}")
+        name = row["name"]
+        parameters = row.get("parameters", {})
+        if "remaining_sim_s" in parameters:
+            raise ValueError("The session supplies the remaining action budget")
+        ACTION_SIGNATURES[name].bind(None, **parameters)
+        actions.append(Action(name, parameters))
+    if sum(action.name == "close_gripper" for action in actions) > 1:
+        raise ValueError("Review a new observation before issuing another grasp")
+    check_close_commands(actions, close_commands[arm], CLOSE_LIMIT)
+    return views, arm, actions, grounding
 
 
 class ScrewTightenPolicy:
     def __init__(self, platform):
         self.platform = platform
+        self.stability_observation = None
 
     @property
     def channel(self):
@@ -46,6 +119,11 @@ class ScrewTightenPolicy:
 
     def __call__(self, session):
         capabilities = session.capabilities()
+        capabilities["action_parameters"] = {
+            name: [key for key in spec.parameters if key not in {"self", "remaining_sim_s"}]
+            for name, spec in ACTION_SIGNATURES.items()
+        }
+        capabilities["operations"] = ["observe", "cap_align", "cap_turn"]
         write_json(self.channel / "capabilities.json", capabilities)
         write_json(self.channel / "instruction.json", dict(instruction=self.platform.task.task_info["prefix"]))
         views = TABLE_VIEWS
@@ -55,17 +133,18 @@ class ScrewTightenPolicy:
             observation = session.observe(views)
             write_json(self.channel / f"observation_{index:03d}.json", observation)
             print(f"WAITING {index} sim={observation['sim_time_s']:.3f} {self.channel}", flush=True)
-            decision = receive(self.channel / f"decision_{index:03d}.json", observation)
-            if decision.get("finish"):
+            views, arm, actions, grounding = receive(
+                self.channel / f"decision_{index:03d}.json",
+                lambda decision: _plan(decision, observation, capabilities, close_commands),
+            )
+            if arm is None and views == ():
                 return
-            views = tuple(decision.get("next_views", TABLE_VIEWS))
-            if not views or len(views) != len(set(views)) or not set(views) <= set(capabilities["camera_views"]):
-                raise ValueError("Select one or more distinct declared camera views")
-            actions = [Action(row["name"], row.get("parameters", {})) for row in decision["actions"]]
-            if any(action.name not in MODULES for action in actions):
-                raise ValueError("Action is outside the declared control modules")
-            arm = decision["arm"]
-            check_close_commands(actions, close_commands[arm], CLOSE_LIMIT)
+            if not actions:
+                index += 1
+                continue
+            if grounding is not None:
+                write_json(self.channel / f"grounding_{index:03d}.json", grounding)
+            self.stability_observation = None
             results = session.execute_plan(actions, arm=arm,
                                            measurement_id=observation["measurement_id"])
             close_commands[arm] += sum(row["action"] == "close_gripper" for row in results)
@@ -74,24 +153,50 @@ class ScrewTightenPolicy:
                   flush=True)
             if session.action_failed:
                 return
+            if len(actions) == 1 and actions[0].name == "hold" and all(
+                    min(pose["gripper_opening"]) >= .94 for pose in observation["arms"].values()):
+                self.stability_observation = observation
             index += 1
 
     def review(self, observe):
-        observation = observe(TABLE_VIEWS)
+        previous = self.stability_observation
+        views = tuple(dict.fromkeys((*TABLE_VIEWS, *(previous["cameras"] if previous else ()))))
+        observation = observe(views)
+        if previous and observation["sim_time_s"] - previous["sim_time_s"] >= STABILITY_HOLD_S - 1e-9:
+            observation["stability_observation"] = previous
         write_json(self.channel / "review_observation.json", observation)
         print(f"WAITING REVIEW {self.channel}", flush=True)
-        decision = receive(self.channel / "review.json", observation)
-        verdict = decision["verdict"]
-        if verdict not in {VERDICT, "goal_not_verified"}:
-            raise ValueError("Use one of the declared visual verdicts")
-        return VisualReview(verdict, tuple(decision["viewed_images"]), "self_reviewed")
+        return receive(self.channel / "review.json", lambda decision: _review(decision, observation))
+
+
+def _review(decision, observation):
+    review = receive_review(decision, observation)
+    if review.verdict == FAILED_VERDICT:
+        return review
+    if review.verdict != VERDICT:
+        raise ValueError(f"Use {VERDICT} or {FAILED_VERDICT}")
+    previous = observation.get("stability_observation")
+    if previous is None or any(min(pose["gripper_opening"]) < .94 for pose in observation["arms"].values()):
+        raise ValueError("Success requires both grippers open and a completed stability hold")
+    earlier_images = decision.get("stability_images")
+    if not isinstance(earlier_images, list) or not earlier_images:
+        raise ValueError("Cite the earlier RGB in stability_images")
+    comparisons = {
+        previous["cameras"][name]["rgb"]
+        for name, frame in observation["cameras"].items()
+        if name in previous["cameras"] and frame["rgb"] in review.evidence
+    }
+    if any(not isinstance(path, str) or path not in comparisons for path in earlier_images):
+        raise ValueError("Compare images from the same view before and after the stability hold")
+    return replace(review, evidence=(*earlier_images, *review.evidence))
 
 
 def source_files():
     return sorted(str(path.relative_to(ROOT)) for path in (ROOT / "robot_base").glob("*.py")) + [
         "platform_adapter/autobio.py", "platform_adapter/autobio_dual.py",
         "platform_adapter/autobio_screw_tighten.py",
-        "tasks/screw_tighten/run.py", "tasks/screw_tighten/PROMPT.md", "tasks/workflow.py",
+        "tasks/screw_tighten/run.py", "tasks/screw_tighten/geometry.py",
+        "tasks/screw_tighten/PROMPT.md", "tasks/workflow.py",
         "AGENTS.md", "docs/AUTOBIO.md",
     ]
 
@@ -214,7 +319,7 @@ def main(argv=None):
                                     success_role="primary_judgment", failure_role="risk_review_and_refinement"),
                 allowed_control_modules=MODULES,
                 online_parameter_rules="Current reviewed RGB-D, measured arm state, public tool and prop dimensions. "
-                                       "Specify arm, sequence, poses, velocities and settling duration.",
+                                       "Specify arm, poses, velocities and holds or use grounded cap_align and cap_turn.",
                 episode_seed_protocol=seed_protocol,
             ),
         )
