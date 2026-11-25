@@ -24,7 +24,7 @@ from utils.object_utils import ObjectUtils
 from robot_base.adapter import ArmState, InfrastructureError, MotionLimitError
 from robot_base.geometry import quaternion
 from robot_base.io import sha256
-from shake.protocol import LAYOUTS, PLAN
+from task.shake.protocol import LAYOUTS, PLAN
 
 
 class ShakePlatform:

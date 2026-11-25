@@ -32,7 +32,7 @@ def main():
         importlib.import_module(package)
 
     faulthandler.dump_traceback_later(100, repeat=True)
-    from shake.protocol import PLAN
+    from task.shake.protocol import PLAN
     from isaacsim import SimulationApp
     app = SimulationApp({
         "headless": True, "sync_loads": False, "limit_cpu_threads": 8,
@@ -44,12 +44,12 @@ def main():
                        str(PLAN["platform"]["render_configuration"]["skip_material_loading"]).lower()],
     })
     try:
-        from shake.platform import ShakePlatform
+        from task.shake.platform import ShakePlatform
         platform = ShakePlatform(repo)
         if args.phase == "inspect":
             platform.inspect(output)
         else:
-            from shake.experiment import run_phase
+            from task.shake.experiment import run_phase
             run_phase(platform, args, output)
     except Exception:
         (output / "error.txt").write_text(traceback.format_exc())

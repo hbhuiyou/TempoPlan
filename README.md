@@ -31,7 +31,9 @@ python -m examples.minimal_task demo --directory results/my_first_run
 
 开发、恢复、调参与正式测试使用平台规定的同一单回合时限。闭爪动作完成但审图发现未抓住时，可根据新观测在剩余时间内继续重抓。全部重抓与最终核验共用同一时限，超时记为失败。
 
-本分支提供 [LabUtopia Level-1 Shake](level1_shake.md#复跑入口复现者自己的实验) 和 [Level-2 Pour Liquid](level2_pour_liquid.md#复跑入口复现者自己的实验)。两页保留原有实验台账和各自的运行命令。新版流程使用新的标定和实验目录，正式放行前核验本实验的首胜记录。两个现有任务仍沿用原策略、布局和参数，每个正式布局最多运行一次，任务台账写入实验目录下的 `REPORT.md`。Pour 同时保留原生评估器的 `native_summary.json`。
+本分支提供 [LabUtopia Level-1 Shake](task/shake/README.md#复跑入口复现者自己的实验) 和 [Level-2 Pour Liquid](task/pour_liquid/README.md#复跑入口复现者自己的实验)。两页保留原有实验台账和各自的运行命令。新版流程使用新的标定和实验目录，正式放行前核验本实验的首胜记录。两个现有任务仍沿用原策略、布局和参数，每个正式布局最多运行一次，任务台账写入实验目录下的 `REPORT.md`。Pour 同时保留原生评估器的 `native_summary.json`。
+
+两个任务的源码、入口和台账说明均位于 `task/`。已有冻结实验可在迁移前的提交 `ac0e4a1` 中按原模块路径复核。
 
 1. 在平台分支补齐适配器、工具标定和相机配置，确认空载动作能执行并收敛。
 2. 把任务交给 AI 编码代理，让它读 `AGENTS.md`，按实验模板开发、冻结并在独立场景测试。

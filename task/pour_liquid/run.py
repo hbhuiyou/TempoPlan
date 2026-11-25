@@ -34,8 +34,8 @@ def main():
         ],
     })
     try:
-        from pour_liquid.experiment import run
-        from pour_liquid.platform import PourPlatform
+        from task.pour_liquid.experiment import run
+        from task.pour_liquid.platform import PourPlatform
         run(PourPlatform(repo), args)
     except Exception:
         (args.output / "error.txt").write_text(traceback.format_exc())

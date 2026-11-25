@@ -15,7 +15,7 @@ def main():
     parser.add_argument("--casebook", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    from pour_liquid.test_batch import verify_experiment
+    from task.pour_liquid.test_batch import verify_experiment
 
     experiment, definition = verify_experiment(args.experiment)
     if args.layout not in definition["spec"]["test_layouts"]:
@@ -42,9 +42,9 @@ def main():
         ],
     })
     try:
-        from pour_liquid.experiment import controller
-        from pour_liquid.platform import LAYOUTS, PourPlatform
-        from pour_liquid.policy import configure_case_memory, policy, review
+        from task.pour_liquid.experiment import controller
+        from task.pour_liquid.platform import LAYOUTS, PourPlatform
+        from task.pour_liquid.policy import configure_case_memory, policy, review
         from robot_base.io import write_json
         LAYOUTS[args.layout] = args.seed
         casebook = json.loads(args.casebook.read_text())

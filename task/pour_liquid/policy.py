@@ -8,9 +8,9 @@ from scipy.spatial.transform import Rotation
 from robot_base.experiment import VisualReview
 from robot_base.geometry import quaternion, rotation
 from robot_base.session import Action
-from shake.vision import held_beaker
+from task.shake.vision import held_beaker
 
-from pour_liquid.vision import locate_rim
+from task.pour_liquid.vision import locate_rim
 
 CASE_MEMORY = {"success_cases": [], "failure_cases": []}
 DECISION_TRACE_PATH = None

@@ -17,10 +17,10 @@ from robot_base.evaluation import wilson_interval
 from robot_base.io import sha256, write_json
 from robot_base.records import is_scored, require_success
 from robot_base.report import write_task_report
-from pour_liquid.case_memory import build_casebook, episode_case, load_development_cases
+from task.pour_liquid.case_memory import build_casebook, episode_case, load_development_cases
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 MASTER_SEED = 42
 COUNT = 30
 NAMESPACE = "LabUtopia-Level2-PourLiquid"
@@ -59,7 +59,7 @@ def verify_experiment(directory):
         raise ValueError("Expected the frozen test_00 through test_29 layout list")
     if any(seeds.get(layout_id) != derived_seed(layout_id) for layout_id in layouts):
         raise ValueError("Frozen layout seed list does not match root seed 42")
-    if frozen["policy"]["module"] != "pour_liquid.policy" or frozen["policy"]["name"] != "policy":
+    if frozen["policy"]["module"] != "task.pour_liquid.policy" or frozen["policy"]["name"] != "policy":
         raise ValueError("Unexpected frozen policy identity")
     return experiment, definition
 
@@ -132,7 +132,7 @@ def main():
         write_json(casebook_path, casebook)
         output = directory / "episodes/test" / layout_id
         log_path = directory / f"{layout_id}.log"
-        command = [python, "-m", "pour_liquid.test_episode", "--experiment", str(directory),
+        command = [python, "-m", "task.pour_liquid.test_episode", "--experiment", str(directory),
                    "--layout", layout_id, "--seed", str(row["seed"]),
                    "--casebook", str(casebook_path), "--output", str(output)]
         environment = os.environ.copy()

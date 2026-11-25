@@ -10,10 +10,10 @@ from robot_base.preflight import inspect_platform
 from robot_base.qualification import calibrate, verify_qualification
 from robot_base.report import write_task_report
 
-from shake.policy import policy, review
-from shake.protocol import DEVELOPMENT, HELD_OUT, LAYOUTS, PLAN, PLAN_PATH
+from task.shake.policy import policy, review
+from task.shake.protocol import DEVELOPMENT, HELD_OUT, LAYOUTS, PLAN, PLAN_PATH
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def run_phase(platform, args, output):
@@ -62,7 +62,7 @@ def run_phase(platform, args, output):
                 "online_parameter_rules": PLAN["freeze"]["online_parameter_rules"],
             },
         )
-        sources = [*ROOT.glob("shake/*.py"), ROOT / "shake/run.sh", PLAN_PATH,
+        sources = [ROOT / "task/__init__.py", *ROOT.glob("task/shake/*.py"), ROOT / "task/shake/run.sh", PLAN_PATH,
                    *ROOT.glob("robot_base/*.py"), args.tool.resolve()]
         experiment = Experiment.create(args.experiment, ROOT, spec, source_files=sources,
                                        qualification=args.qualification)

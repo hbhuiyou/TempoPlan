@@ -22,7 +22,7 @@ from utils.task_utils import TaskUtils
 from robot_base.adapter import InfrastructureError, MotionLimitError
 from robot_base.geometry import quaternion
 from robot_base.io import sha256, write_json
-from shake.platform import ShakePlatform
+from task.shake.platform import ShakePlatform
 
 CONFIG = "config/level2_PourLiquid.yaml"
 LAYOUTS = {"dev_00": 121, "reserved_00": 42}

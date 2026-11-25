@@ -65,20 +65,20 @@
 
 本任务只依赖仓库内已提交的代码与预登记文件：
 
-- [任务实现](shake/)：`shake/experiment.py`（生命周期、判据与预算）、`shake/platform.py`（原生 `ShakeTaskController` 判据调用）、`shake/vision.py`。
-- [预登记文件](shake/experiment.plan.json)：根种子 42、子种子 SHA-256 派生规则、冻结范围、预算与审核来源。
+- [任务实现](.)：`task/shake/experiment.py`（生命周期、判据与预算）、`task/shake/platform.py`（原生 `ShakeTaskController` 判据调用）、`task/shake/vision.py`。
+- [预登记文件](experiment.plan.json)：根种子 42、子种子 SHA-256 派生规则、冻结范围、预算与审核来源。
 - 作者的开发日志、首次成功回合、终态图像、标定探针、`experiment_v5/freeze.json`、30 轮汇总和 `test_25` 失败记录都在作者本地 `results/level1_shake/`，**未随仓库发布，无法从仓库核验**；上文的 30/30 与 29/30 仅作历史记录。
 
 复跑步骤（每一步写进自己的目录，开发回合数不限，失败回合保留）：
 
 ```bash
-python -m shake.run calibrate --output results/<your_exp>/calibration
-python -m shake.run development \
+python -m task.shake.run calibrate --output results/<your_exp>/calibration
+python -m task.shake.run development \
   --experiment results/<your_exp>/experiment \
   --qualification results/<your_exp>/calibration/qualification/qualification.json \
   --tool results/<your_exp>/calibration/tool.json \
   --output results/<your_exp>/dev_00
-python -m shake.run test \
+python -m task.shake.run test \
   --experiment results/<your_exp>/experiment \
   --qualification results/<your_exp>/calibration/qualification/qualification.json \
   --tool results/<your_exp>/calibration/tool.json \
@@ -91,7 +91,7 @@ python -m shake.run test \
 
 根据本地论文 `LabUtopia.pdf`：LabBench 使用 Franka Emika Panda 进行操作任务；物体在约 15 cm × 15 cm 区域内随机布置，并受物体尺寸和工作空间约束。任务完成后，状态还须在目标容差内连续保持 2 秒；总体指标为成功率。Shake 原子任务要求完成三次左右摇动、回到初始位置并稳定；Shake Beaker 复合任务还要求先抓取并抬升超过 20 cm。当前实现连接的是 Level-1 Shake 原子任务，判定仍以平台原生评估器为准。
 
-论文未公布 Shake 测试使用的具体种子整数，也未明确写出每个模型的 Shake 测试轮数。论文复现性清单只称采用固定随机种子，没有给出值；官方仓库出现的 `seed: 42` 是训练/数据配置，不能当作论文 Shake 评估种子。表 2 中 Level-1 Shake 成功率以 3.3% 为步长（86.7%、93.3%），与 30 个样本的比例相符；30 轮是基于比例的推断，不是论文明确声明。用户现指定根种子 42 作为本次复现的固定种子，不冒称论文原始种子；30 个新布局的子种子按[预登记文件](shake/experiment.plan.json)中声明的 SHA-256 派生规则确定，该文件已随仓库提交。
+论文未公布 Shake 测试使用的具体种子整数，也未明确写出每个模型的 Shake 测试轮数。论文复现性清单只称采用固定随机种子，没有给出值；官方仓库出现的 `seed: 42` 是训练/数据配置，不能当作论文 Shake 评估种子。表 2 中 Level-1 Shake 成功率以 3.3% 为步长（86.7%、93.3%），与 30 个样本的比例相符；30 轮是基于比例的推断，不是论文明确声明。用户现指定根种子 42 作为本次复现的固定种子，不冒称论文原始种子；30 个新布局的子种子按[预登记文件](experiment.plan.json)中声明的 SHA-256 派生规则确定，该文件已随仓库提交。
 
 `formal_test_00` 至 `formal_test_04` 是此前已结束的历史五布局试跑（4/5 成功），不并入根种子 42 的 30 回合批次。新批次使用 `experiment_v5` 的独立冻结版本。
 
@@ -99,6 +99,6 @@ python -m shake.run test \
 
 已直接核对 `/root/LabUtopia` 当前源码。`config/level1_shake.yaml` 的烧杯位置范围为 x=`[0.19, 0.34]`、y=`[-0.075, 0.075]`，即 15 cm × 15 cm，和论文实验协议描述一致。`tasks/shake_task.py` 显式把任务上限设为 2,000 个物理步；当前仿真步长 1/60 秒，对应 33.33 秒。
 
-论文的 Level-1 Shake 原子任务描述三次完整左右摇动并回到摇动初始位置；通用评估协议要求最终状态连续稳定 2 秒。当前 `ShakeTaskController.is_success()` 实际按 5 次位移事件（每次需至少 5 cm）计数，并要求 60 个稳定样本（本仿真约 1 秒），`shake/platform.py` 的正式判据调用这一原生函数。因此，随机布局范围已对齐，但动作计数和保持时间不能据现有记录宣称与论文逐项一致。论文中 Shake Beaker 的“抬升超过 20 cm”是 Level-2 复合任务条件，不应混作 Level-1 原子任务设置。
+论文的 Level-1 Shake 原子任务描述三次完整左右摇动并回到摇动初始位置；通用评估协议要求最终状态连续稳定 2 秒。当前 `ShakeTaskController.is_success()` 实际按 5 次位移事件（每次需至少 5 cm）计数，并要求 60 个稳定样本（本仿真约 1 秒），`task/shake/platform.py` 的正式判据调用这一原生函数。因此，随机布局范围已对齐，但动作计数和保持时间不能据现有记录宣称与论文逐项一致。论文中 Shake Beaker 的“抬升超过 20 cm”是 Level-2 复合任务条件，不应混作 Level-1 原子任务设置。
 
 当前测试口径按用户决定直接使用 LabUtopia 原生评分器，不增加论文判据评分，也不修改原生评分逻辑。单列的集成成功率还要求动作收敛无错误和视觉审核通过。上面的差异限定复现结论：本批原生任务判据 30/30 通过，集成完整成功率 29/30；不声称原生计分细节与论文文字完全一致。结果来自零样本 RGB-D 几何策略，未加载模型权重或数据集。
