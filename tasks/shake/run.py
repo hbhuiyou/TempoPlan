@@ -5,7 +5,7 @@ from pathlib import Path
 import os
 import traceback
 
-from tasks import load_labutopia
+from platform_adapter import load_labutopia
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -39,7 +39,7 @@ def main():
                        str(PLAN["platform"]["render_configuration"]["skip_material_loading"]).lower()],
     })
     try:
-        from tasks.shake.platform import ShakePlatform
+        from platform_adapter.shake import ShakePlatform
         platform = ShakePlatform(repo)
         if args.phase == "inspect":
             platform.inspect(output)

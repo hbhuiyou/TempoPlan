@@ -33,9 +33,9 @@ python -m examples.minimal_task demo --directory results/my_first_run
 
 本分支提供 [LabUtopia Level-1 Shake](tasks/shake/README.md#复跑入口复现者自己的实验) 和 [Level-2 Pour Liquid](tasks/pour_liquid/README.md#复跑入口复现者自己的实验)。两页保留原有实验台账和各自的运行命令。新版流程使用新的标定和实验目录，正式放行前核验本实验的首胜记录。两个现有任务仍沿用原策略、布局和参数，每个正式布局最多运行一次，任务台账写入实验目录下的 `REPORT.md`。Pour 同时保留原生评估器的 `native_summary.json`。
 
-两个任务的源码、入口和台账说明均位于 `tasks/`。`ShakePlatform` 提供 Isaac Sim 场景、机械臂和 RGB-D 接入，`PourPlatform` 继承它并接入 Pour Liquid 的场景和原生判据。
+任务策略、入口和台账位于 `tasks/`，LabUtopia 适配器集中在 [`platform_adapter/`](platform_adapter/)。[`ShakePlatform`](platform_adapter/shake.py) 接入 Isaac Sim 场景、Franka 控制和 RGB-D 观测。[`PourPlatform`](platform_adapter/pour_liquid.py) 继承它，并接入 Pour Liquid 的场景和原生评估器。
 
-已有冻结实验按对应提交的模块路径复核。`task.*` 入口对应 `d541102`，更早的根目录任务入口对应 `ac0e4a1`。
+已有冻结实验按原提交的源码路径和哈希复核。适配器仍位于 `tasks/` 的上一版对应 `6db7d3e`，`task.*` 入口对应 `d541102`，更早的根目录任务入口对应 `ac0e4a1`。
 
 1. 在平台分支补齐适配器、工具标定和相机配置，确认空载动作能执行并收敛。
 2. 把任务交给 AI 编码代理，让它读 `AGENTS.md`，按实验模板开发、冻结并在独立场景测试。

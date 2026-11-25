@@ -63,6 +63,7 @@ def run_phase(platform, args, output):
             },
         )
         sources = [ROOT / "tasks/__init__.py", *ROOT.glob("tasks/shake/*.py"), ROOT / "tasks/shake/run.sh", PLAN_PATH,
+                   ROOT / "platform_adapter/__init__.py", ROOT / "platform_adapter/shake.py",
                    *ROOT.glob("robot_base/*.py"), args.tool.resolve()]
         experiment = Experiment.create(args.experiment, ROOT, spec, source_files=sources,
                                        qualification=args.qualification)

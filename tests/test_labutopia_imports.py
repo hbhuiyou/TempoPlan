@@ -21,17 +21,21 @@ class LabUtopiaImportTests(unittest.TestCase):
 from pathlib import Path
 import sys
 
-from tasks.shake.run import load_labutopia
+from platform_adapter import load_labutopia
+from tasks.shake import run as shake_run
+from tasks.pour_liquid import run, test_episode
+
+assert 'isaacsim' not in sys.modules
+assert shake_run.load_labutopia is load_labutopia
+assert run.load_labutopia is load_labutopia
+assert test_episode.load_labutopia is load_labutopia
 
 repo = Path(sys.argv[1])
 load_labutopia(repo)
 from factories.task_factory import pickpour_task, shake_task
-from tasks.pour_liquid import run, test_episode
 
 assert Path(shake_task.__file__).parent == repo / 'tasks'
 assert Path(pickpour_task.__file__).parent == repo / 'tasks'
-assert run.load_labutopia is load_labutopia
-assert test_episode.load_labutopia is load_labutopia
 """
             result = subprocess.run(
                 [sys.executable, "-c", script, str(repo)],

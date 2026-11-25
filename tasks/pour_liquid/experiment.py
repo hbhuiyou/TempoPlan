@@ -11,7 +11,7 @@ from robot_base.preflight import inspect_platform
 from robot_base.qualification import calibrate, verify_qualification
 from robot_base.report import write_task_report
 
-from tasks.pour_liquid.platform import LAYOUTS, VIEWS
+from platform_adapter.pour_liquid import LAYOUTS, VIEWS
 
 ROOT = Path(__file__).resolve().parents[2]
 DEVELOPMENT = "dev_00"
@@ -98,8 +98,8 @@ def run(platform, args):
         experiment = Experiment(args.experiment, ROOT)
     else:
         sources = [ROOT / "tasks/__init__.py", *ROOT.glob("tasks/pour_liquid/*.py"), ROOT / "tasks/pour_liquid/run.sh",
-                   ROOT / "tasks/shake/__init__.py",
-                   ROOT / "tasks/shake/platform.py", ROOT / "tasks/shake/protocol.py",
+                   ROOT / "platform_adapter/__init__.py", ROOT / "platform_adapter/pour_liquid.py",
+                   ROOT / "platform_adapter/shake.py", ROOT / "tasks/shake/__init__.py", ROOT / "tasks/shake/protocol.py",
                    ROOT / "tasks/shake/experiment.plan.json", ROOT / "tasks/shake/vision.py",
                    *ROOT.glob("robot_base/*.py"), tool_path.resolve()]
         experiment = Experiment.create(args.experiment, ROOT, spec, source_files=sources,

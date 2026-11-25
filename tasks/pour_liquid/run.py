@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import traceback
 
-from tasks import load_labutopia
+from platform_adapter import load_labutopia
 
 
 def main():
@@ -33,7 +33,7 @@ def main():
     })
     try:
         from tasks.pour_liquid.experiment import run
-        from tasks.pour_liquid.platform import PourPlatform
+        from platform_adapter.pour_liquid import PourPlatform
         run(PourPlatform(repo), args)
     except Exception:
         (args.output / "error.txt").write_text(traceback.format_exc())

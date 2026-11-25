@@ -83,6 +83,7 @@
 本任务只依赖仓库内已提交的代码与运行时预登记：
 
 - [任务实现](.)：`tasks/pour_liquid/experiment.py`（预登记：根种子 42、`test_00`–`test_29`、SHA-256 派生规则）、`tasks/pour_liquid/test_batch.py`（正式批次入口）、`tasks/pour_liquid/policy.py`。
+- [Pour Liquid 适配器](../../platform_adapter/pour_liquid.py) 接入原生场景和评估器。
 - [正式批次入口](test_batch.py)：`--experiment` 必填，案例默认取本实验自己的开发回合；`--development-reference` 仅在显式复用外部开发档案时使用。
 - [兼容启动器](launch_v13_batch.py)：只做参数转发，同样要求 `--experiment`。
 - 作者的开发日志、首次成功回合、倾转/回正画面、`experiment_v13/test_manifest.json`、`native_summary.json` 和每回合决策都在作者本地 `results/level2_pour_liquid/`，**未随仓库发布，无法从仓库核验**；上文的 10/30 仅作历史记录。

@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import traceback
 
-from tasks import load_labutopia
+from platform_adapter import load_labutopia
 
 
 def main():
@@ -41,7 +41,7 @@ def main():
     })
     try:
         from tasks.pour_liquid.experiment import controller
-        from tasks.pour_liquid.platform import LAYOUTS, PourPlatform
+        from platform_adapter.pour_liquid import LAYOUTS, PourPlatform
         from tasks.pour_liquid.policy import configure_case_memory, policy, review
         from robot_base.io import write_json
         LAYOUTS[args.layout] = args.seed
