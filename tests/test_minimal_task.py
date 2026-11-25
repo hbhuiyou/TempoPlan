@@ -1,11 +1,13 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from examples.minimal_task import MockPlatform, ROOT, TOOL, VIEWS, main
 from robot_base.agent_channel import AgentPolicy, exchange_files
 from robot_base.controller import ContinuousController
 from robot_base.preflight import inspect_platform
+from robot_base.records import ENDPOINT_RETRY_REQUIRED
 from robot_base.session import RobotSession
 
 
@@ -57,3 +59,42 @@ class MinimalTaskTests(unittest.TestCase):
             with self.assertRaisesRegex(TimeoutError, "wall-clock seconds"):
                 exchange_files(directory, "decision_000", {"sample": True}, timeout_s=.01)
             self.assertTrue((directory / "decision_000.request.json").is_file())
+
+    def test_agent_can_correct_a_stable_endpoint_miss_with_the_next_observation(self):
+        platform = MockPlatform()
+        arm = ContinuousController(platform, TOOL)
+        initial_step = platform.step
+        requests = []
+
+        def resist(command):
+            initial_step(command)
+            platform.position[0] = 0.
+
+        def exchange(name, request):
+            requests.append(request)
+            observation = request["observation"]
+            response = {
+                "measurement_id": observation["measurement_id"],
+                "viewed_images": [observation["cameras"][VIEWS[0]]["rgb"]],
+                "reason": "Use the current target image",
+            }
+            if name == "decision_002":
+                return {**response, "finish": True}
+            if name == "decision_001":
+                self.assertEqual(request["previous_feedback"][0]["status"], ENDPOINT_RETRY_REQUIRED)
+                blocked.side_effect = initial_step
+            return {
+                **response, "retry_endpoint": True,
+                "actions": [{"name": "move_tcp_pose", "parameters": {
+                    "position_world_m": [.025, 0., .115], "quaternion_wxyz": [1., 0., 0., 0.],
+                }}],
+            }
+
+        with TemporaryDirectory() as temp, patch.object(platform, "step", side_effect=resist) as blocked:
+            platform.reset("practice", Path(temp))
+            session = RobotSession(arm, platform, deadline_sim_s=6.)
+            AgentPolicy(exchange, VIEWS)(session)
+        self.assertEqual(len(requests), 3)
+        self.assertNotEqual(requests[0]["observation"]["measurement_id"], requests[1]["observation"]["measurement_id"])
+        self.assertTrue(requests[2]["previous_feedback"][0]["success"])
+        self.assertFalse(session.endpoint_retry_pending)

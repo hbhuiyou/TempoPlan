@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -12,8 +13,10 @@ from robot_base.controller import ContinuousController
 from robot_base.dual_session import DualRobotSession
 from robot_base.experiment import Experiment, ExperimentSpec, VisualReview
 from robot_base.geometry import rotation
+from robot_base.io import sha256, write_json
 from robot_base.perception import point_from_pixel
 from robot_base.qualification import calibrate, verify_qualification
+from robot_base.records import ENDPOINT_RETRY_REQUIRED
 from robot_base.session import Action, RobotSession
 from robot_base.testing import SimulatedPlatform, check_adapter_contract
 
@@ -56,6 +59,21 @@ class SessionTests(unittest.TestCase):
         self.platform.capture = advancing_capture
         with self.assertRaisesRegex(RuntimeError, "advanced simulation"):
             self.session.observe(["inspection"])
+
+    def test_missed_endpoint_requires_opt_in_and_measured_stability_to_retry(self):
+        target = Action("move_tcp_pose", {"position_world_m": [.025, 0., .1],
+                                         "quaternion_wxyz": [1., 0., 0., 0.]})
+        for enabled, joint_speed in ((False, 0.), (True, .1)):
+            with self.subTest(enabled=enabled, joint_speed=joint_speed):
+                session = RobotSession(self.arm, self.platform)
+                measured = ArmState(np.zeros(3), [1., 0., 0., 0.], joint_speed, [1.])
+                with patch.object(self.platform, "read_state", return_value=measured):
+                    observation = session.observe()
+                    report, = session.execute_plan([target], measurement_id=observation["measurement_id"],
+                                                   retry_endpoint=enabled)
+                self.assertEqual(report["status"], "tracking_error")
+                self.assertTrue(session.action_failed)
+                self.assertFalse(session.endpoint_retry_pending)
 
     def test_limit_preserves_partial_pose_and_skips_later_actions(self):
         self.platform.limit_x = .025
@@ -212,6 +230,22 @@ class DualArmTests(unittest.TestCase):
                                       measurement_id=self.session.observe(["inspection"])["measurement_id"])
         self.assertEqual(report["status"], "time_limit")
         self.assertEqual(self.session.grasp_attempts, 3)
+
+    def test_endpoint_retry_keeps_shared_deadline_and_platform_limits_terminal(self):
+        move = Action("move_tcp_pose", {"position_world_m": [.02, 0., .1],
+                                       "quaternion_wxyz": [1., 0., 0., 0.]})
+        for limit, expected in ((.00001, "motion_limit"), (None, "time_limit")):
+            with self.subTest(status=expected):
+                self.scene.reset_state()
+                self.scene.limit_x = limit
+                session = DualRobotSession(self.arms, self.scene, allow_gripper=dict.fromkeys(self.arms, True),
+                                           deadline_sim_s=.03)
+                measurement = session.observe()["measurement_id"]
+                report, = session.execute_plan([move], arm="fixture", measurement_id=measurement,
+                                               retry_endpoint=True)
+                self.assertEqual(report["status"], expected)
+                self.assertTrue(session.action_failed)
+                self.assertFalse(session.endpoint_retry_pending)
 
     def test_axial_step_uses_current_tcp_and_world_axis(self):
         action = axial_step(self.session.observe(), arm="assembly", axis_world=[0, 0, 2],
@@ -459,6 +493,77 @@ class ExperimentTests(unittest.TestCase):
         self.assertTrue(result["score"]["success_within_original_deadline"])
         self.assertEqual(result["grasp_attempts"], 3)
         self.assertEqual(self.experiment.summary()["scored_tests"], 1)
+
+    def test_dual_endpoint_correction_requires_new_observation_and_resolves_before_freeze(self):
+        peer = SecondArm(self.platform)
+        peer_arm = ContinuousController(peer, TOOL, gripper=peer)
+        peer_identity = {**self.identity, "robot": "second arm"}
+        peer_certificate = calibrate(
+            self.root / "endpoint_peer", peer_arm, self.platform, peer_identity,
+            translation_world_m=[.01, 0., 0.], rotation_vector_world_rad=[0., 0., .03],
+            speed_m_s=.1, angular_speed_rad_s=.5, position_tolerance_m=.005,
+            orientation_tolerance_rad=.02, gripper=True,
+        )
+        self.platform.deadline_s = 6.
+        spec = ExperimentSpec(("dev",), ("formal",), 6., "goal_verified", {"model": "test"})
+        experiment = Experiment.create(
+            self.root / "endpoint_run", self.root, spec, source_files=[self.source],
+            qualification={"cap": self.qualification, "tube": peer_certificate},
+        )
+        move = Action("move_tcp_pose", {"position_world_m": [.025, 0., .1],
+                                       "quaternion_wxyz": [1., 0., 0., 0.]})
+        stop_early = True
+        step = self.platform.step
+
+        def obstruct(command):
+            step(command)
+            self.platform.position[0] = 0.
+
+        def policy(session):
+            start = session.observe(["inspection"])["measurement_id"]
+            with patch.object(self.platform, "step", side_effect=obstruct):
+                missed, = session.execute_plan([move], arm="cap", measurement_id=start, retry_endpoint=True)
+            self.assertEqual(missed["status"], ENDPOINT_RETRY_REQUIRED)
+            self.assertAlmostEqual(missed["details"]["endpoint_error_m"], .025)
+            self.assertTrue(self.platform.stop_called)
+            self.assertTrue(session.endpoint_retry_pending)
+            self.assertFalse(session.action_failed)
+            if stop_early:
+                return
+            with self.assertRaisesRegex(ValueError, "measurement_id"):
+                session.execute_plan([move], arm="cap", measurement_id=start, retry_endpoint=True)
+            current = session.observe(["inspection"])["measurement_id"]
+            with self.assertRaisesRegex(ValueError, "same arm"):
+                session.execute_plan([move], arm="tube", measurement_id=current, retry_endpoint=True)
+            with self.assertRaisesRegex(ValueError, "pending endpoint correction"):
+                session.execute(Action("hold", {"seconds": .1}), arm="cap", measurement_id=current)
+            corrected, = session.execute_plan([move], arm="cap", measurement_id=current, retry_endpoint=True)
+            self.assertTrue(corrected["success"])
+            self.assertFalse(session.endpoint_retry_pending)
+
+        options = dict(arm={"cap": self.arm, "tube": peer_arm},
+                       identity={"cap": self.identity, "tube": peer_identity},
+                       platform=self.platform, policy=policy, review=self.review)
+        uncorrected = experiment.run("development", "dev", **options)
+        self.assertEqual(uncorrected["failure_category"], ENDPOINT_RETRY_REQUIRED)
+        self.assertFalse(uncorrected["score"]["success_within_original_deadline"])
+        self.assertIsNone(experiment.success_record())
+
+        stop_early = False
+        corrected = experiment.run("development", "dev", **options)
+        self.assertTrue(corrected["score"]["success_within_original_deadline"])
+        self.assertEqual(experiment.test_ready()["run"], corrected["run"])
+        formal = experiment.run("test", "formal", **options)
+        self.assertTrue(formal["score"]["success_within_original_deadline"])
+        attempt = experiment.directory / corrected["run"]
+        events_file = attempt / "events.jsonl"
+        events = events_file.read_text(encoding="utf-8").splitlines()
+        completed = next(index for index, line in enumerate(events)
+                         if (event := json.loads(line))["event"] == "action" and event["success"])
+        events_file.write_text("\n".join(events[:completed]) + "\n", encoding="utf-8")
+        write_json(attempt / "episode.json", {**corrected, "events_sha256": sha256(events_file)})
+        with self.assertRaisesRegex(ValueError, "unresolved endpoint retry"):
+            experiment.test_ready()
 
     def test_frozen_policy_can_choose_different_online_parameters(self):
         distance = .01

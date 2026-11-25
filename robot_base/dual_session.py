@@ -55,6 +55,10 @@ class DualRobotSession(RobotSession):
     def grasp_attempts(self):
         return sum(session.grasp_attempts for session in self._arms.values())
 
+    @property
+    def endpoint_retry_pending(self):
+        return any(session.endpoint_retry_pending for session in self._arms.values())
+
     def observe(self, views=()):
         observation = super().observe(views)
         observation["arms"] = observation.pop("tcp_pose")
@@ -63,7 +67,7 @@ class DualRobotSession(RobotSession):
     def execute(self, action, *, arm, measurement_id):
         return self.execute_plan([action], arm=arm, measurement_id=measurement_id)[0]
 
-    def execute_plan(self, actions, *, arm, measurement_id):
+    def execute_plan(self, actions, *, arm, measurement_id, retry_endpoint=False):
         if self._closed or self.action_failed:
             raise RuntimeError("This episode cannot execute further actions")
         if arm not in self._arms:
@@ -71,9 +75,11 @@ class DualRobotSession(RobotSession):
         if (measurement_id, self._time()) != self._measurement:
             raise ValueError("A current, unused measurement_id is required for either arm")
         session = self._arms[arm]
+        if self.endpoint_retry_pending and not session.endpoint_retry_pending:
+            raise ValueError("Complete the endpoint correction on the same arm")
         session._measurement = self._measurement
         try:
-            reports = session.execute_plan(actions, measurement_id=measurement_id)
+            reports = session.execute_plan(actions, measurement_id=measurement_id, retry_endpoint=retry_endpoint)
             return [{**report, "arm": arm} for report in reports]
         finally:
             if session._measurement is None:

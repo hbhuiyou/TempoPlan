@@ -53,7 +53,9 @@ def policy(session):
 
 有回合预算时，单臂和双臂观测都返回 `remaining_sim_s`。模型据此为退离和稳定核验保留时间。
 
-`execute_plan()` 按给定列表执行。每个计划最多闭爪一次，动作执行失败后结束该计划和回合的动作权限。可使用 [组合动作](../robot_base/actions.py) 的 `grasp_actions()` 或 `release_actions()`，由模型填写接近、抓取、放置与退离坐标、姿态和速度。闭爪动作完成后明确发出抬升动作并看图确认。若未夹住，只要剩余时限足够，就用新观测重新定位并提交重抓计划。释放后核对退离和稳定。动作反馈包含请求参数、观测号、起止实测 TCP、物理用时、执行状态和停止原因。
+`execute_plan()` 按给定列表执行。每个计划最多闭爪一次，无法恢复的动作失败会结束该计划和回合的动作权限。可使用 [组合动作](../robot_base/actions.py) 的 `grasp_actions()` 或 `release_actions()`，由模型填写接近、抓取、放置与退离坐标、姿态和速度。闭爪动作完成后明确发出抬升动作并看图确认。若未夹住，只要剩余时限足够，就用新观测重新定位并提交重抓计划。释放后核对退离和稳定。动作反馈包含请求参数、观测号、起止实测 TCP、物理用时、执行状态和停止原因。
+
+对需要视觉定位的单个 `move_tcp_pose`，可用 `execute_plan([action], measurement_id=..., retry_endpoint=True)` 开启终点修正，双臂同时传原来的 `arm`。若轨迹走完、实测末端和夹爪已稳定但终点超差，动作反馈保留实测误差并返回 `endpoint_retry_required`。先获取新观测，再在原任务剩余时间内用新测量执行修正，双臂仍使用原手臂。修正成功后可继续其他动作。轨迹或平台保护、超时和不稳定终点仍结束回合。
 
 ### 让外部 Agent 交互
 
@@ -61,6 +63,7 @@ def policy(session):
 
 - 打开 `agent/decision_000.request.json`，查看 `observation.cameras` 引用的实际 RGB，结合深度、位姿、剩余时间和 `previous_feedback` 决策。模拟示例以 PPM 文件表示合成的目标标记，平台接入时使用其可查看的 RGB 文件格式。
 - 用原子写入提交同名 `.response.json`。填写当前 `measurement_id`、`viewed_images` 路径列表和 `reason`。下达动作时再提供 `actions`，每项为 `{"name": "公共动作名", "parameters": {...}}`。双臂另填 `arm`。结束策略时填 `"finish": true`。
+- 需要启用定位修正时，在决策顶层填 `"retry_endpoint": true`，且 `actions` 只提供一条 `move_tcp_pose`。收到 `endpoint_retry_required` 后，从下一条请求读取新图和测量号，再提交同样启用修正的单条 TCP 动作。
 - 根据 `review.request.json` 重新审图，提交 `review.response.json`，填写本次测量号、图像路径、理由和 `verdict`。示例任务的判定值为 `target_verified` 或 `target_unverified`。示例交互审核记为 `self_reviewed`。
 - 等待回复的墙钟超时独立记录。平台在等待过程中保持仿真时钟，任务仍按平台原始仿真时限计分。
 
