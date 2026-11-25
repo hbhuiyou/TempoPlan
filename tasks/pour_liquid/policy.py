@@ -7,6 +7,7 @@ from scipy.spatial.transform import Rotation
 
 from robot_base.experiment import VisualReview
 from robot_base.geometry import quaternion, rotation
+from robot_base.records import ENDPOINT_RETRY_REQUIRED
 from robot_base.session import Action
 from tasks.shake.vision import held_beaker
 
@@ -117,35 +118,48 @@ def policy(session):
     ], measurement_id=observation["measurement_id"])
     if not all(report["success"] for report in reports):
         return
+    while True:
+        observation = session.observe(("overhead", "camera_1"))
+        try:
+            body = held_beaker(observation)
+            receiver_rim = np.asarray(locate_rim(observation, "receiver")["point_world_m"])
+        except ValueError as exc:
+            print(f"POUR_ALIGNMENT {exc}", flush=True)
+            return
+        tcp = np.asarray(observation["tcp_pose"]["position_world_m"])
+        if np.linalg.norm(body[:2] - tcp[:2]) > .045:
+            return
+        direction = receiver_rim[:2] - body[:2]
+        distance = np.linalg.norm(direction)
+        if distance <= 1e-6:
+            return
+        direction /= distance
+        axis = approach * np.sign(np.dot(np.cross(approach, vertical)[:2], direction))
+        tip = receiver_rim + np.r_[-params["tip_offset_m"] * direction, params["tip_height_m"]]
+        decision_trace.update({"observed_receiver_rim_m": receiver_rim.tolist(),
+                               "observed_held_body_m": body.tolist(),
+                               "tilt_axis": axis.tolist(), "pour_tcp_m": tip.tolist()})
+        _write_decision_trace(decision_trace)
+        print("POUR_DECISION " + json.dumps({
+            "stage": "pour_alignment", "measurement_id": observation["measurement_id"],
+            "body_m": body.tolist(), "receiver_rim_m": receiver_rim.tolist(),
+            "pour_tcp_m": tip.tolist(), "tilt_axis": axis.tolist(),
+            "remaining_sim_s": observation["remaining_sim_s"],
+        }), flush=True)
+        aligned, = session.execute_plan(
+            [move(tip, upright, .13, "visually_held")],
+            measurement_id=observation["measurement_id"], retry_endpoint=True,
+        )
+        if aligned["status"] != ENDPOINT_RETRY_REQUIRED:
+            break
+    if not aligned["success"]:
+        return
+
     observation = session.observe(("overhead", "camera_1"))
-    try:
-        body = held_beaker(observation)
-        receiver_rim = np.asarray(locate_rim(observation, "receiver")["point_world_m"])
-    except ValueError as exc:
-        print(f"POUR_LIFT {exc}", flush=True)
-        return
-    tcp = np.asarray(observation["tcp_pose"]["position_world_m"])
-    if np.linalg.norm(body[:2] - tcp[:2]) > .045:
-        return
-    direction = receiver_rim[:2] - body[:2]
-    direction /= np.linalg.norm(direction)
-    axis = approach * np.sign(np.dot(np.cross(approach, vertical)[:2], direction))
-    tip = receiver_rim + np.r_[-params["tip_offset_m"] * direction, params["tip_height_m"]]
     tilted = Rotation.from_rotvec(np.radians(params["tilt_deg"]) * axis).as_matrix() @ upright
-    decision_trace.update({"observed_receiver_rim_m": receiver_rim.tolist(),
-                           "observed_held_body_m": body.tolist(),
-                           "tilt_axis": axis.tolist(), "pour_tcp_m": tip.tolist()})
-    _write_decision_trace(decision_trace)
-    print("POUR_DECISION " + json.dumps({
-        "stage": "pour", "body_m": body.tolist(), "receiver_rim_m": receiver_rim.tolist(),
-        "pour_tcp_m": tip.tolist(), "tilt_axis": axis.tolist(),
-        "remaining_sim_s": observation["remaining_sim_s"],
-    }), flush=True)
-    reports = session.execute_plan([
-        move(tip, upright, .13, "visually_held"),
-        move(tip, tilted, .24, "visually_held"),
-    ], measurement_id=observation["measurement_id"])
-    if not all(report["success"] for report in reports):
+    result = session.execute(move(tip, tilted, .24, "visually_held"),
+                             measurement_id=observation["measurement_id"])
+    if not result["success"]:
         return
     observation = session.observe(("overhead", "camera_1"))
     session.execute_plan([

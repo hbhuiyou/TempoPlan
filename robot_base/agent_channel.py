@@ -50,7 +50,7 @@ class AgentPolicy:
         return reply
 
     def __call__(self, session):
-        capabilities = session.capabilities()
+        capabilities = {**session.capabilities(), "retry_endpoint": "single_move_tcp_pose"}
         views, feedback, index = self.views, [], 0
         while True:
             observation = session.observe(views)
@@ -72,7 +72,10 @@ class AgentPolicy:
                     len(next_views) != len(set(next_views))):
                 raise ValueError("Select distinct declared camera views for the next observation")
             views = next_views
-            options = {"measurement_id": observation["measurement_id"]}
+            retry_endpoint = decision.get("retry_endpoint", False)
+            if type(retry_endpoint) is not bool:
+                raise ValueError("retry_endpoint must be a JSON boolean")
+            options = {"measurement_id": observation["measurement_id"], "retry_endpoint": retry_endpoint}
             if "arms" in capabilities:
                 arm = decision.get("arm")
                 if not isinstance(arm, str) or arm not in capabilities["arms"]:

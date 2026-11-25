@@ -6,6 +6,7 @@ import numpy as np
 
 from robot_base.experiment import VisualReview
 from robot_base.geometry import quaternion, rotation
+from robot_base.records import ENDPOINT_RETRY_REQUIRED
 from robot_base.session import Action
 
 from tasks.shake.vision import held_beaker, locate_beaker
@@ -34,7 +35,6 @@ def policy(session):
     orientation = quaternion(np.column_stack((horizontal, -lateral, [0., 0., -1.])))
     target[2] -= .031
     above = target + [0., 0., .20]
-    lift = target + [0., 0., .18]
     speed = min(.15, capabilities["max_linear_speed_m_s"])
     angular = min(.6, capabilities["max_angular_speed_rad_s"])
 
@@ -51,11 +51,34 @@ def policy(session):
     }), flush=True)
     reports = session.execute_plan([
         Action("open_gripper", {}), move(above, speed_m_s=.10),
-        move(target, "contact_possible", .07), Action("close_gripper", {}),
-        move(lift, "contact_possible", .09),
     ], measurement_id=observation["measurement_id"])
     if not all(report["success"] for report in reports):
         return
+
+    while True:
+        observation = session.observe(view)
+        try:
+            grounding = locate_beaker(observation)
+        except ValueError as exc:
+            print(f"Localizing grasp endpoint: {exc}", flush=True)
+            return
+        target = np.asarray(grounding["point_world_m"]) - [0., 0., .031]
+        approach, = session.execute_plan(
+            [move(target, "contact_possible", .07)],
+            measurement_id=observation["measurement_id"], retry_endpoint=True,
+        )
+        if approach["status"] != ENDPOINT_RETRY_REQUIRED:
+            break
+    if not approach["success"]:
+        return
+    lift = target + [0., 0., .18]
+    observation = session.observe(view)
+    reports = session.execute_plan([
+        Action("close_gripper", {}), move(lift, "contact_possible", .09),
+    ], measurement_id=observation["measurement_id"])
+    if not all(report["success"] for report in reports):
+        return
+
     observation = session.observe(("camera_1", "overhead"))
     try:
         actual = held_beaker(observation)

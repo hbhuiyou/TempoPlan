@@ -81,14 +81,22 @@ class SettlingMonitor:
         # Reserve margin from the existing final acceptance boundaries.
         if position_error_m>c.endpoint_position_limit_m*.8 or angle_error_rad>c.endpoint_angle_limit_rad*.75:
             return None
-        rows=list(self.history)
-        if not all(r[2]<=c.endpoint_position_limit_m*.8 and r[3]<=c.endpoint_angle_limit_rad*.75 for r in rows):
+        if not all(r[2]<=c.endpoint_position_limit_m*.8 and r[3]<=c.endpoint_angle_limit_rad*.75 for r in self.history):
             return None
+        if self.is_stable():
+            return 'stable_pose_and_gripper' if self.context!='empty' else 'stable_pose_within_acceptance'
+        return None
+
+    def is_stable(self):
+        """Check measured stability independently of how far the tool is from its target."""
+        if len(self.history) < self.window_steps:
+            return False
+        c = self.contract
+        rows = list(self.history)
         span=max(float(np.linalg.norm(r[0]-rows[0][0])) for r in rows)
         r0=Rotation.from_quat(rows[0][1][[1,2,3,0]])
         angular_span=max(float((Rotation.from_quat(r[1][[1,2,3,0]])*r0.inv()).magnitude()) for r in rows)
         speeds=max(r[4] for r in rows)
-        grip_stable=not g.size or bool(np.max(np.ptp(np.stack([r[5] for r in rows]),axis=0))<=c.stable_gripper_span)
-        if span<=c.stable_position_span_m and angular_span<=c.stable_angle_span_rad and speeds<=c.stable_joint_speed_fraction and grip_stable:
-            return 'stable_pose_and_gripper' if self.context!='empty' else 'stable_pose_within_acceptance'
-        return None
+        grip_stable=not rows[-1][5].size or bool(np.max(np.ptp(np.stack([r[5] for r in rows]),axis=0))<=c.stable_gripper_span)
+        return (span<=c.stable_position_span_m and angular_span<=c.stable_angle_span_rad
+                and speeds<=c.stable_joint_speed_fraction and grip_stable)

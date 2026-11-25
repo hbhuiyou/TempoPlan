@@ -7,6 +7,7 @@ from .io import sha256
 
 
 RECORD_SCHEMA_VERSION = 3
+ENDPOINT_RETRY_REQUIRED = "endpoint_retry_required"
 
 
 def has_first_success(freeze):
@@ -55,14 +56,40 @@ def _actions_passed(directory, expected_sha256):
         raise RecordError("events.jsonl is missing")
     if sha256(path) != expected_sha256:
         raise RecordError("events.jsonl does not match the archived hash")
+    pending = None
+    measurement = None
     with path.open(encoding="utf-8") as stream:
         for line in stream:
             event = json.loads(line)
             if not isinstance(event, dict) or not isinstance(event.get("event"), str):
                 raise RecordError("events.jsonl contains a malformed event")
-            if event["event"] == "action" and (
-                    event.get("success") is not True or event.get("status") != "completed"):
+            if event["event"] == "observation":
+                measurement = event.get("measurement_id")
+            if event["event"] != "action":
+                continue
+            status = event.get("status")
+            if pending is not None or status == ENDPOINT_RETRY_REQUIRED:
+                arm = event.get("arm")
+                if (event.get("action") != "move_tcp_pose" or event.get("endpoint_retry_enabled") is not True
+                        or not isinstance(measurement, str) or not measurement
+                        or event.get("measurement_id") != measurement
+                        or (pending is not None and (arm != pending[0] or measurement == pending[1]))):
+                    raise RecordError("events.jsonl contains an invalid endpoint retry")
+                if status == ENDPOINT_RETRY_REQUIRED:
+                    details = event.get("details", {})
+                    if (event.get("success") is not False or not isinstance(details, dict)
+                            or details.get("endpoint_stable") is not True
+                            or details.get("settled") is not False):
+                        raise RecordError("events.jsonl does not confirm a stable missed endpoint")
+                    pending = arm, measurement
+                    measurement = None
+                    continue
+                pending = None
+            if event.get("success") is not True or status != "completed":
                 raise RecordError("events.jsonl contains a failed action")
+            measurement = None
+    if pending is not None:
+        raise RecordError("events.jsonl contains an unresolved endpoint retry")
     return True
 
 
