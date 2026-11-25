@@ -52,7 +52,7 @@ python -m examples.minimal_task demo --directory results/my_first_run
 ~~~text
 请阅读当前项目的 `AGENTS.md` 和 `docs/DEVELOPMENT_AND_TESTING.md`，在【实验目录】中只执行【任务】的正式测试阶段，不要重新开发。代码只写入当前项目，不改仿真平台侧代码。
 
-沿用冻结的执行代码和已声明的实验条件，在【测试布局】上按平台原任务时限执行测试。需要修改代码或实验条件时，结束并保留本批次，再用新版本重新冻结后开始下一批。
+沿用冻结的执行代码和已声明的实验条件，在【测试布局】上按平台原任务时限执行测试。更换布局时用原首胜创建独立正式批次。调整执行代码或其他冻结条件时，结束并保留本批次，再用新版本重新冻结。
 
 每轮根据当轮实际观测，自由选择现有模块、动作顺序、目标点和调用参数，遵守平台能力和运动保护，并按声明的审核来源取得视觉结论与证据。记录计划测试数、实际执行数、成功数、未完成数和基础设施失败。已计分的布局只计一次，基础设施重试按预先声明的规则进行。
 
@@ -69,6 +69,7 @@ python -m examples.minimal_task demo --directory results/my_first_run
 | [docs/PLATFORM_ADAPTER.md](docs/PLATFORM_ADAPTER.md) | 适配器接口、坐标与单位、接入检查顺序 |
 | [docs/DEVELOPMENT_AND_TESTING.md](docs/DEVELOPMENT_AND_TESTING.md) | 开发、首次成功冻结与独立测试流程 |
 | [docs/WORKFLOW.md](docs/WORKFLOW.md) | 标定、观测、动作与实验的运行示例 |
+| [docs/TEST_BATCHES.md](docs/TEST_BATCHES.md) | 用原首胜声明和执行新的正式布局 |
 | [docs/DUAL_ARM_WORKFLOW.md](docs/DUAL_ARM_WORKFLOW.md) | 双臂固定与装配任务模板 |
 | [docs/experiment.template.json](docs/experiment.template.json) | 实验记录模板 |
 

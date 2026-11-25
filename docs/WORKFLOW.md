@@ -66,6 +66,8 @@ def policy(session):
 
 ## 开发、冻结和独立测试
 
+已有可核验首胜后，按[独立正式批次](TEST_BATCHES.md)声明新布局并在对应批次归档。下方示例演示从开发到原计划测试的基本接口。
+
 先创建实验并记录条件。整批正式测试使用冻结的 `policy` 入口、模块实现、适配器和评估器。每轮根据当前观测自由选择现有模块、动作顺序和调用参数。参考案例的使用方式见 [任务开发与独立测试](DEVELOPMENT_AND_TESTING.md#参考回合的-9010-决策优先级)。
 
 将[实验模板](experiment.template.json)复制为 `results/experiment.plan.json` 并填写实际条件。单臂的 `qualification` 填资格文件路径，双臂填臂名到资格文件路径的映射。使用新目录保存本次运行。
