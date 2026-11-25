@@ -112,8 +112,7 @@
 | `modular.programs` | `step/anchor/program_steps` | 用命名观测点 + 相对偏移描述任务；活动旧入口只含四任务，别把发布快照当作当前任务列表 |
 | `modular.control` | `observe/decide/resolve/validate` | 旧技能的观测校验、锚点解析、动作调度和审计 |
 | `recovery.control` | 有限重抓状态机 | 先判断空抓再退离张爪；新图重新定位；修正需有实质变化；最多两次，不能重置评价 |
-| `generalization.programs` | 多任务阶段配方 | 关离心机/分光光度计、取放培养皿、天平、移液枪等历史阶段；配方存在不等于开发或泛化成功 |
-| `generalization.alignment` | 物体观察点到工具运动目标换算 | 根据当前物体点与工具状态调整；物体若滑移或转动需要重测 |
+| `generalization.programs` | 当前任务的阶段配方 | 共享关离心机盖、取培养皿等动作组合。退出任务目录的阶段可在历史归档复核 |
 | `generalization.observe` | 按需腕部 RGB | 保留固定 RGB-D 几何，不以腕部图像臆造深度 |
 | `generalization.act` | 旧多任务的交互入口和源码记录 | 使用 `planner_state.json`，与新 `controller_state.json` 不兼容 |
 | `recovery.run.verify_base` | 核对冻结 v2 的 13 个执行文件及发布目录 | 新任务组合可以扩展，冻结底层保持原哈希 |
@@ -145,7 +144,7 @@
 
 | 目录 | 用途 | 新 Agent 应如何处理 |
 |---|---|---|
-| `platform_adapter/config/` | 各实验布局、机器人工具与驱动描述 | 硬件描述可验证后复用；布局真值不作为策略输入 |
+| `platform_adapter/config/` | 机器人工具与驱动描述 | 当前布局按实验生成，旧布局位于 `archive/config/`。硬件描述可验证后复用 |
 | `archive/releases/` | 冻结的历史发布 | 保持原样；比对基线，不覆盖 |
 | `tests/` | 已有接口、几何和控制约束检查 | 修改相应代码时运行相关检查；文档修改不启动仿真 |
 | `archive/policies/`、`archive/cap/vision.py` | 早期试管策略/感知实现 | 历史条件专用；不能无声明替换共同感知模块 |

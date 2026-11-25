@@ -29,15 +29,6 @@ class GeometryTests(unittest.TestCase):
 
 
 class ExperimentTests(unittest.TestCase):
-    def test_disjoint_paired_layouts(self):
-        rows = json.loads((ROOT / 'platform_adapter/config/layouts.json').read_text())['placements']
-        self.assertEqual(sum(r['split'] == 'test' for r in rows), 10)
-        self.assertEqual(sum(r['split'] == 'dev' for r in rows), 3)
-        self.assertEqual(len({json.dumps(r['group_offsets'], sort_keys=True) for r in rows}), 13)
-        for row in rows:
-            x, y, z = row['group_offsets']['tube_and_rack']
-            self.assertTrue(-.30 <= x <= -.05 and -.15 <= y <= .15 and z == 0)
-
     def test_rpc_failure_is_reported(self):
         with tempfile.TemporaryDirectory(dir=ROOT) as folder:
             root = Path(folder)

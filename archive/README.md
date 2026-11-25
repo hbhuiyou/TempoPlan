@@ -6,4 +6,6 @@
 git worktree add --detach ../pipette-historical 855cf33
 ```
 
-当前五项任务使用 [Pipette 任务入口](../pipette_tasks/README.md)，新实验记录在项目内独立的结果目录中。
+当前五项任务使用 [Pipette 任务入口](../tasks/README.md)，新实验记录在项目内独立的结果目录中。
+
+`config/` 保存旧布局，`docs/agent_benchmark/` 保存原文档审计记录。`generalization/` 保存清理前的完整阶段配方与移液枪上架辅助器，`cap/equipment.py` 保留旧固定布局生成器。清理前源码可从提交 `5b031c4` 核对。

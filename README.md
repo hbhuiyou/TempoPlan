@@ -9,22 +9,22 @@
 在项目根目录执行，替换唯一实验名称。
 
 ~~~bash
-/isaac-sim/python.sh -m pipette_tasks prepare \
+/isaac-sim/python.sh -m tasks prepare \
   --study results/UNIQUE_EXPERIMENT --model MODEL_AND_DEPLOYMENT
-/isaac-sim/python.sh -m pipette_tasks.pick_up_the_tube development \
+/isaac-sim/python.sh -m tasks.pick_up_the_tube development \
   --study results/UNIQUE_EXPERIMENT
-/isaac-sim/python.sh -m pipette_tasks.pick_up_the_tube test \
+/isaac-sim/python.sh -m tasks.pick_up_the_tube test \
   --study results/UNIQUE_EXPERIMENT --index 0
 ~~~
 
-准备阶段为[五个已有完整实验批次的任务](pipette_tasks/README.md)各生成一个 `dev_0` 布局和 100 个测试布局，并记录声明的模型、源码快照及哈希。使用新的实验目录。准备阶段结束时，各任务仍待开发。取得本任务首次完整成功后，任务目录生成 `freeze.json`。正式入口会重新核对开发阶段、原生评估、动作日志、视觉证据及原任务时限。每个任务独立放行。
+准备阶段为[五个已有完整实验批次的任务](tasks/README.md)各生成一个 `dev_0` 布局和 100 个测试布局，并记录声明的模型、源码快照及哈希。使用新的实验目录。准备阶段结束时，各任务仍待开发。取得本任务首次完整成功后，任务目录生成 `freeze.json`。正式入口会重新核对开发阶段、原生评估、动作日志、视觉证据及原任务时限。每个任务独立放行。
 
 启动后，Coding Agent 要在返回的回合目录读取能力、实际查看图像，并通过既有任务控制接口选择模块和参数。开发与测试都在平台原时限内运行，一回合最多两次真实抓取。每个正式布局只启动一次评价。评价开始前的基础设施失败可重试一次，评价后的中断留档并记入未完成数。
 
 查看进度。
 
 ~~~bash
-/isaac-sim/python.sh -m pipette_tasks status \
+/isaac-sim/python.sh -m tasks status \
   --study results/UNIQUE_EXPERIMENT
 ~~~
 
@@ -45,7 +45,7 @@
 
 | 目录 | 职责 |
 |---|---|
-| [pipette_tasks/](pipette_tasks/README.md) | 五个任务的独立入口与共同实验流程 |
+| [tasks/](tasks/README.md) | 五个任务的独立入口与共同实验流程 |
 | [platform_adapter/](platform_adapter/README.md) | Isaac Lab 子进程、平台配置、RPC、原有 TCP 与技能后端 |
 | [robot_base/](robot_base/) | Base 公共动作、几何、首胜记录验证和报告 |
 | `docs/`、`examples/`、`tests/` | 使用文档、Base 示例与离线验证 |

@@ -1,6 +1,6 @@
 # Pipette 平台适配
 
-任务入口在 `pipette_tasks/`。本目录管理 Isaac Lab 子进程、文件 RPC 和 Pipette 原生场景与评估器。任务用平台时限，回合证据由 `evidence.py` 整理后交给 Base 评分和报告。
+任务入口在 `tasks/`。本目录管理 Isaac Lab 子进程、文件 RPC 和 Pipette 原生场景与评估器。任务用平台时限，回合证据由 `evidence.py` 整理后交给 Base 评分和报告。
 
 | 位置 | 用途 |
 |---|---|

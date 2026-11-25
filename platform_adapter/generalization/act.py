@@ -12,7 +12,8 @@ from platform_adapter.cap.equipment import ROOT
 def act(run,phase,reason,steps=None,**kwargs):
     run=Path(run);s=json.loads((run/'planner_state.json').read_text())
     versions={}
-    for rel in ['platform_adapter/modular/programs.py','platform_adapter/generalization/programs.py','platform_adapter/generalization/act.py','platform_adapter/generalization/alignment.py','platform_adapter/generalization/pipette_transfer.py','platform_adapter/generalization/observe.py']:
+    for rel in ('platform_adapter/modular/programs.py', 'platform_adapter/generalization/programs.py',
+                'platform_adapter/generalization/act.py', 'platform_adapter/generalization/observe.py'):
         digest=sha256(ROOT/rel);target=run/'interactive_source_versions'/digest/rel
         target.parent.mkdir(parents=True,exist_ok=True)
         if not target.exists():shutil.copy2(ROOT/rel,target)

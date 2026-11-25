@@ -6,7 +6,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from pipette_tasks import experiment as study
+from platform_adapter.generalization import act as interaction
+from tasks import experiment as study
 from robot_base.io import sha256, write_json
 from robot_base.records import RecordError
 
@@ -16,10 +17,24 @@ class FrozenSourceTests(unittest.TestCase):
         paths = {path.relative_to(study.ROOT).as_posix() for path in study.frozen_files()}
         for name in ('AGENTS.md', 'README.md', 'docs/agent_benchmark/PROMPT.md',
                      'docs/agent_benchmark/START_HERE.md', 'docs/agent_benchmark/MODULES.md',
-                     'docs/agent_benchmark/EVALUATION.md', 'pipette_tasks/README.md',
+                     'docs/agent_benchmark/EVALUATION.md', 'tasks/README.md', 'tasks/experiment.py',
+                     'tasks/pick_up_the_pipette/policy.py',
                      'platform_adapter/bridge.py', 'platform_adapter/README.md'):
             self.assertIn(name, paths)
         self.assertFalse(any(name.startswith('archive/') for name in paths))
+
+    def test_interaction_archives_current_recipe_sources(self):
+        with TemporaryDirectory() as directory:
+            run = Path(directory)
+            write_json(run / 'planner_state.json', {'measurement_id': 'current', 'views': ['main']})
+            with patch.object(interaction, 'execute', return_value={}) as execute, patch('builtins.print'):
+                interaction.act(run, 'continue', 'Current frame reviewed', [])
+            execute.assert_called_once()
+            versions = json.loads((run / 'interactive_source_versions/current.json').read_text())['files']
+            self.assertIn('platform_adapter/generalization/programs.py', versions)
+            self.assertNotIn('platform_adapter/generalization/pipette_transfer.py', versions)
+            for name, digest in versions.items():
+                self.assertEqual(sha256(run / 'interactive_source_versions' / digest / name), digest)
 
 
 class StudyTests(unittest.TestCase):
@@ -68,6 +83,10 @@ class StudyTests(unittest.TestCase):
         self.assertEqual(dev(first), dev(study.make_layouts(seed=7)))
         self.assertNotEqual(test(first), test(study.make_layouts(seed=7)))
         self.assertEqual([row['task'] for row in dev(first)], list(study.TASK_IDS))
+        for task in study.TASK_IDS:
+            rows = [row for row in first['placements'] if row['task'] == task]
+            self.assertEqual([row['id'] for row in rows], [f'test_{i:03}' for i in range(100)] + ['dev_0'])
+            self.assertEqual(len({tuple(row['group_offsets']['g']) for row in rows}), len(rows))
 
     def test_calibration_uses_tcp_and_an_independent_directory(self):
         output = self.root / 'calibration'

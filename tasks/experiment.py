@@ -10,7 +10,6 @@ import time
 from platform_adapter.ablation.io import archive_depths
 from platform_adapter.cap.equipment import ROOT, add_pipette, inside
 from platform_adapter.cross_robot.qualification import runtime_sources
-from pipette_tasks import TASKS
 from robot_base import records
 from robot_base.experiment import Experiment, ExperimentSpec
 from robot_base.io import sha256, write_json
@@ -19,6 +18,8 @@ from robot_base.report import write_task_report
 from platform_adapter.evidence import archive_episode, read_json, required_verdict
 from platform_adapter.launcher import gpu_preflight, launch
 
+from . import TASKS
+
 
 DEFAULT_STUDY = ROOT / 'results/pipette_tasks'
 TASK_IDS = tuple(task for task, _, _ in TASKS)
@@ -26,7 +27,7 @@ TEST_COUNT = 100
 
 
 def frozen_files():
-    directories = ('platform_adapter', 'robot_base', 'pipette_tasks')
+    directories = ('platform_adapter', 'robot_base', 'tasks')
     paths = [path for directory in directories for path in (ROOT / directory).rglob('*.py')]
     paths.extend(ROOT / name for name in (
         'platform_adapter/config/cross_robot_tools/franka_panda.json', 'AGENTS.md', 'README.md',
@@ -34,7 +35,7 @@ def frozen_files():
         'docs/agent_benchmark/PROMPT.md', 'docs/agent_benchmark/START_HERE.md',
         'docs/agent_benchmark/MODULES.md', 'docs/agent_benchmark/EVALUATION.md',
     ))
-    paths.extend((ROOT / 'pipette_tasks').rglob('*.md'))
+    paths.extend((ROOT / 'tasks').rglob('*.md'))
     return sorted(paths)
 
 
