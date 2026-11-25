@@ -13,6 +13,7 @@ from robot_base.io import json_default, write_json
 from robot_base.perception import point_from_pixel
 from robot_base.preflight import check_task_deadline, inspect_platform
 from robot_base.qualification import calibrate, verify_qualification
+from robot_base.records import TCP_RETRY_STATUSES
 from robot_base.report import write_task_report
 from robot_base.session import Action
 
@@ -84,16 +85,21 @@ class MockPlatform:
 
 def demo_policy(session):
     session.capabilities()
-    observation = session.observe(VIEWS)
-    rgb = Path(observation["cameras"][VIEWS[0]]["rgb"])
-    if not rgb.read_bytes().endswith(RED):
-        raise ValueError("Expected the red target marker in the mock observation")
-    target = point_from_pixel(observation, VIEWS[0], [0, 0])
-    session.execute(Action("move_tcp_pose", {
-        "position_world_m": target["point_world_m"],
-        "quaternion_wxyz": observation["tcp_pose"]["quaternion_wxyz"],
-        "speed_m_s": .06, "motion_context": "empty",
-    }), measurement_id=target["measurement_id"])
+    colors = (RED,)
+    while True:
+        observation = session.observe(VIEWS)
+        rgb = Path(observation["cameras"][VIEWS[0]]["rgb"])
+        if not rgb.read_bytes().endswith(colors):
+            raise ValueError("Expected a target marker in the mock observation")
+        target = point_from_pixel(observation, VIEWS[0], [0, 0])
+        report = session.execute(Action("move_tcp_pose", {
+            "position_world_m": target["point_world_m"],
+            "quaternion_wxyz": observation["tcp_pose"]["quaternion_wxyz"],
+            "speed_m_s": .06, "motion_context": "empty",
+        }), measurement_id=target["measurement_id"])
+        if report["status"] not in TCP_RETRY_STATUSES:
+            return
+        colors = (RED, GREEN)
 
 
 def demo_review(observe):

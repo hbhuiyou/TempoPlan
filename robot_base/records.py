@@ -1,5 +1,6 @@
 """Canonical success records and attempt-state predicates for experiments and studies."""
 import json
+import math
 from pathlib import Path
 
 from .evaluation import score_episode
@@ -8,6 +9,15 @@ from .io import sha256
 
 RECORD_SCHEMA_VERSION = 3
 ENDPOINT_RETRY_REQUIRED = "endpoint_retry_required"
+TRACKING_RETRY_REQUIRED = "tracking_retry_required"
+TCP_RETRY_REQUIRED = "tcp_retry_required"
+ENDPOINT_RETRY_ACTIONS = frozenset({"move_tcp_pose", "move_relative", "rotate_relative"})
+TCP_ACTIONS = ENDPOINT_RETRY_ACTIONS | {"hold"}
+_LEGACY_RETRY_FLAGS = {
+    ENDPOINT_RETRY_REQUIRED: "endpoint_retry_enabled",
+    TRACKING_RETRY_REQUIRED: "tracking_retry_enabled",
+}
+TCP_RETRY_STATUSES = frozenset({ENDPOINT_RETRY_REQUIRED, TRACKING_RETRY_REQUIRED, TCP_RETRY_REQUIRED})
 
 
 def has_first_success(freeze):
@@ -47,6 +57,32 @@ def _read_json(path, root):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _check_retry_evidence(event):
+    details = event.get("details")
+    if event.get("success") is not False or not isinstance(details, dict):
+        raise RecordError("events.jsonl does not confirm a failed TCP move")
+    if event["status"] == ENDPOINT_RETRY_REQUIRED:
+        stable = details.get("endpoint_stable")
+        if (type(stable) is not bool or details.get("settled") is not False
+                or (event.get("tcp_retry_enabled") is not True and not stable)):
+            raise RecordError("events.jsonl does not confirm a missed endpoint")
+    elif event["status"] == TRACKING_RETRY_REQUIRED:
+        error = details.get("path_position_error_m")
+        limit = details.get("path_position_limit_m")
+        if (type(error) not in (int, float) or type(limit) not in (int, float)
+                or not math.isfinite(error) or not math.isfinite(limit) or not error > limit > 0):
+            raise RecordError("events.jsonl does not confirm a TCP path tracking limit was exceeded")
+    elif not event.get("stop_reason") or not event.get("end_tcp_pose"):
+        raise RecordError("events.jsonl does not document a TCP stop and measured pose")
+
+
+def _allows_tcp_retry(event, status):
+    if event.get("tcp_retry_enabled") is True:
+        return event["action"] in TCP_ACTIONS
+    flag = _LEGACY_RETRY_FLAGS.get(status)
+    return flag is not None and event["action"] in ENDPOINT_RETRY_ACTIONS and event.get(flag) is True
+
+
 def _actions_passed(directory, expected_sha256):
     try:
         path = (directory / "events.jsonl").resolve(strict=True)
@@ -58,6 +94,7 @@ def _actions_passed(directory, expected_sha256):
         raise RecordError("events.jsonl does not match the archived hash")
     pending = None
     measurement = None
+    active_plan = None
     with path.open(encoding="utf-8") as stream:
         for line in stream:
             event = json.loads(line)
@@ -65,31 +102,38 @@ def _actions_passed(directory, expected_sha256):
                 raise RecordError("events.jsonl contains a malformed event")
             if event["event"] == "observation":
                 measurement = event.get("measurement_id")
+                active_plan = None
             if event["event"] != "action":
                 continue
             status = event.get("status")
-            if pending is not None or status == ENDPOINT_RETRY_REQUIRED:
-                arm = event.get("arm")
-                if (event.get("action") != "move_tcp_pose" or event.get("endpoint_retry_enabled") is not True
-                        or not isinstance(measurement, str) or not measurement
-                        or event.get("measurement_id") != measurement
-                        or (pending is not None and (arm != pending[0] or measurement == pending[1]))):
-                    raise RecordError("events.jsonl contains an invalid endpoint retry")
-                if status == ENDPOINT_RETRY_REQUIRED:
-                    details = event.get("details", {})
-                    if (event.get("success") is not False or not isinstance(details, dict)
-                            or details.get("endpoint_stable") is not True
-                            or details.get("settled") is not False):
-                        raise RecordError("events.jsonl does not confirm a stable missed endpoint")
-                    pending = arm, measurement
+            arm = event.get("arm")
+            source = event.get("measurement_id")
+            plan_id = event.get("plan_id")
+            plan = (arm, plan_id, source) if isinstance(plan_id, str) and plan_id else None
+            fresh = isinstance(measurement, str) and bool(measurement) and source == measurement
+            same_plan = plan is not None and plan == active_plan
+            correcting = pending is not None
+            needs_retry = status in TCP_RETRY_STATUSES
+            if correcting or needs_retry:
+                if ((needs_retry and not _allows_tcp_retry(event, status))
+                        or not (fresh or (same_plan and not correcting))
+                        or (correcting and (arm != pending[0] or source == pending[1]
+                                            or not _allows_tcp_retry(event, pending[2])))):
+                    raise RecordError("events.jsonl contains an invalid TCP retry")
+                if needs_retry:
+                    _check_retry_evidence(event)
+                    pending = arm, source, status
                     measurement = None
+                    active_plan = None
                     continue
                 pending = None
             if event.get("success") is not True or status != "completed":
                 raise RecordError("events.jsonl contains a failed action")
+            active_plan = plan if (fresh or same_plan) and not correcting else None
             measurement = None
     if pending is not None:
-        raise RecordError("events.jsonl contains an unresolved endpoint retry")
+        kind = {ENDPOINT_RETRY_REQUIRED: "endpoint", TRACKING_RETRY_REQUIRED: "tracking"}.get(pending[2], "TCP")
+        raise RecordError(f"events.jsonl contains an unresolved {kind} retry")
     return True
 
 

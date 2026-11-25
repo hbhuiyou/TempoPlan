@@ -12,8 +12,10 @@ from .adapter import (
     ContactAdapter, ForceAdapter, ForceCommand, InfrastructureError, MotionLimitError,
     ObservationAdapter,
 )
-from .controller import ContinuousController, EndpointMotionError, MotionError
-from .records import ENDPOINT_RETRY_REQUIRED
+from .controller import ContinuousController, EndpointMotionError, MotionError, PathTrackingError
+from .records import (
+    ENDPOINT_RETRY_REQUIRED, TCP_ACTIONS, TCP_RETRY_REQUIRED, TCP_RETRY_STATUSES, TRACKING_RETRY_REQUIRED,
+)
 
 
 @dataclass(frozen=True)
@@ -47,7 +49,7 @@ class RobotSession:
         self._measurement = None
         self._grasp_attempts = 0
         self.action_failed = False
-        self._endpoint_retry_pending = False
+        self._retry_pending = None
         self._closed = False
         self._actions = {name: getattr(self._arm, name) for name in arm.capabilities()["actions"]
                          if name != "read_tcp_pose"}
@@ -73,7 +75,11 @@ class RobotSession:
 
     @property
     def endpoint_retry_pending(self):
-        return self._endpoint_retry_pending
+        return self.retry_pending == ENDPOINT_RETRY_REQUIRED
+
+    @property
+    def retry_pending(self):
+        return self._retry_pending
 
     def close(self):
         """Expire action access when the owning episode has ended."""
@@ -145,8 +151,11 @@ class RobotSession:
     def execute(self, action: Action, *, measurement_id=None):
         return self.execute_plan([action], measurement_id=measurement_id)[0]
 
-    def execute_plan(self, actions, *, measurement_id=None, retry_endpoint=False):
-        """Run explicitly supplied actions in order. Stop at the first failed action."""
+    def execute_plan(self, actions, *, measurement_id=None, retry_endpoint=False, retry_tracking=False):
+        """Run actions in order until one stops. TCP recovery is always available.
+
+        The former recovery flags remain accepted for existing callers.
+        """
         if self._closed or self.action_failed:
             raise RuntimeError("This episode cannot execute further actions")
         actions = tuple(actions)
@@ -154,10 +163,8 @@ class RobotSession:
             raise ValueError("At least one action is required")
         if any(not isinstance(action, Action) or action.name not in self._actions for action in actions):
             raise ValueError("All actions must be supported by this session")
-        if self.endpoint_retry_pending and not retry_endpoint:
-            raise ValueError("Complete the pending endpoint correction before other actions")
-        if retry_endpoint and (len(actions) != 1 or actions[0].name != "move_tcp_pose" or not measurement_id):
-            raise ValueError("Endpoint correction requires one TCP move with a fresh observation")
+        if self.retry_pending and not (len(actions) == 1 and actions[0].name in TCP_ACTIONS):
+            raise ValueError("Complete the pending TCP recovery with a single TCP action before other actions")
         commands = []
         for action in actions:
             parameters = deepcopy(action.parameters)
@@ -166,20 +173,23 @@ class RobotSession:
         closing = sum(action.name == "close_gripper" for action in actions)
         if closing > 1:
             raise ValueError("Review a new observation before issuing another grasp attempt")
-        if self._require_observation or (closing and self.grasp_attempts) or measurement_id is not None:
+        if (self._require_observation or self.retry_pending or (closing and self.grasp_attempts)
+                or measurement_id is not None):
             if not self._measurement or (measurement_id, self._time()) != self._measurement:
                 raise ValueError("A current, unused measurement_id is required")
         self._measurement = None
 
+        plan_id = uuid4().hex if any(action.name in TCP_ACTIONS for action in actions) else None
         results = []
         for command in commands:
-            report = self._execute(command, measurement_id, retry_endpoint=retry_endpoint)
+            report = self._execute(command, measurement_id, plan_id=plan_id)
             results.append(report)
             if not report["success"]:
                 break
         return results
 
-    def _execute(self, action, measurement_id, *, retry_endpoint=False):
+    def _execute(self, action, measurement_id, *, plan_id):
+        tcp_action = action.name in TCP_ACTIONS
         started = start_pose = None
         details = {}
         status, reason = "completed", None
@@ -199,17 +209,23 @@ class RobotSession:
                     self._grasp_attempts += 1
                 details = method(**parameters)
                 if details.get("settled") is False:
-                    status, reason = "unsettled", details["settling_stop_reason"]
+                    status = TCP_RETRY_REQUIRED if tcp_action else "unsettled"
+                    reason = details["settling_stop_reason"]
         except MotionLimitError as exc:
             status, reason = "motion_limit", str(exc)
         except _SimulationDeadline as exc:
             status, reason = "time_limit", str(exc)
         except EndpointMotionError as exc:
             details = exc.details
-            status = ENDPOINT_RETRY_REQUIRED if retry_endpoint and details["endpoint_stable"] else "tracking_error"
+            status = ENDPOINT_RETRY_REQUIRED if tcp_action else "tracking_error"
+            reason = str(exc)
+        except PathTrackingError as exc:
+            details = exc.details
+            status = TRACKING_RETRY_REQUIRED if tcp_action else "tracking_error"
             reason = str(exc)
         except MotionError as exc:
-            status, reason = "tracking_error", str(exc)
+            status = TCP_RETRY_REQUIRED if tcp_action else "tracking_error"
+            reason = str(exc)
         except InfrastructureError as exc:
             status, reason = "infrastructure_error", str(exc)
         except Exception as exc:
@@ -222,12 +238,12 @@ class RobotSession:
             elapsed = finished - started if started is not None else None
             if elapsed is not None and elapsed < 0:
                 raise RuntimeError("Platform simulation time moved backwards")
-            if (status in {"completed", ENDPOINT_RETRY_REQUIRED} and self._deadline_sim_s is not None and
+            if ((status == "completed" or status in TCP_RETRY_STATUSES) and self._deadline_sim_s is not None and
                     finished > self._deadline_sim_s + 1e-9):
                 status, reason = "time_limit", "Platform action exceeded the episode budget"
         except Exception as exc:
             elapsed = None
-            if status in {"completed", ENDPOINT_RETRY_REQUIRED}:
+            if status == "completed" or status in TCP_RETRY_STATUSES:
                 status = "state_unavailable"
             reason = f"{reason}; final state unavailable: {exc}" if reason else str(exc)
         report = {
@@ -237,10 +253,12 @@ class RobotSession:
             "elapsed_sim_s": elapsed, "success": status == "completed",
             "status": status, "stop_reason": reason, "details": details,
         }
-        if retry_endpoint:
-            report["endpoint_retry_enabled"] = True
-        self._endpoint_retry_pending = status == ENDPOINT_RETRY_REQUIRED
-        if not report["success"] and not self._endpoint_retry_pending:
+        if plan_id is not None:
+            report["plan_id"] = plan_id
+        if tcp_action:
+            report["tcp_retry_enabled"] = True
+        self._retry_pending = status if status in TCP_RETRY_STATUSES else None
+        if not report["success"] and not self.retry_pending:
             self.action_failed = True
         self._emit(report)
         if status == "infrastructure_error":

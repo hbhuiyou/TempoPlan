@@ -50,7 +50,7 @@ class AgentPolicy:
         return reply
 
     def __call__(self, session):
-        capabilities = {**session.capabilities(), "retry_endpoint": "single_move_tcp_pose"}
+        capabilities = {**session.capabilities(), "tcp_recovery": "single_tcp_action"}
         views, feedback, index = self.views, [], 0
         while True:
             observation = session.observe(views)
@@ -75,7 +75,7 @@ class AgentPolicy:
             retry_endpoint = decision.get("retry_endpoint", False)
             if type(retry_endpoint) is not bool:
                 raise ValueError("retry_endpoint must be a JSON boolean")
-            options = {"measurement_id": observation["measurement_id"], "retry_endpoint": retry_endpoint}
+            options = {"measurement_id": observation["measurement_id"]}
             if "arms" in capabilities:
                 arm = decision.get("arm")
                 if not isinstance(arm, str) or arm not in capabilities["arms"]:

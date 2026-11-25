@@ -6,7 +6,9 @@ from tempfile import TemporaryDirectory
 
 from robot_base.evaluation import score_episode
 from robot_base.io import sha256
-from robot_base.records import RECORD_SCHEMA_VERSION, has_first_success, require_success, success_record
+from robot_base.records import (
+    RECORD_SCHEMA_VERSION, TCP_RETRY_REQUIRED, has_first_success, require_success, success_record,
+)
 
 
 def write(path, data):
@@ -109,6 +111,23 @@ class SuccessRecordTests(unittest.TestCase):
         self.assertIsNone(success_record(self.root))
         self.events.unlink()
         self.assertIsNone(success_record(self.root))
+
+    def test_hold_recovery_requires_fresh_observation_and_successful_action(self):
+        stopped = {"event": "action", "action": "hold", "status": TCP_RETRY_REQUIRED,
+                   "success": False, "tcp_retry_enabled": True, "measurement_id": "before",
+                   "stop_reason": "TCP hold drift", "end_tcp_pose": {"position_world_m": [.02, 0., 0.]},
+                   "details": {}}
+        recovered = {**stopped, "status": "completed", "success": True,
+                     "stop_reason": None, "measurement_id": "after"}
+        evidence = [{"event": "observation", "measurement_id": "before"}, stopped,
+                    {"event": "observation", "measurement_id": "after"}]
+        for action, allowed in ((None, False), ({**recovered, "measurement_id": "before"}, False),
+                                (recovered, True)):
+            with self.subTest(action=action):
+                rows = evidence if action is None else [*evidence, action]
+                self.events.write_text("".join(json.dumps(event) + "\n" for event in rows))
+                write(self.episode_path, {**self.episode, "events_sha256": sha256(self.events)})
+                self.assertEqual(success_record(self.root) is not None, allowed)
 
     def test_record_rechecks_image_bytes(self):
         write(self.episode_path, self.episode)

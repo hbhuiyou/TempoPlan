@@ -393,7 +393,7 @@ class Experiment:
                     with (directory / "events.jsonl").open("a", encoding="utf-8") as stream:
                         stream.write(json.dumps(event, ensure_ascii=False, allow_nan=False, default=json_default) + "\n")
                     if (event["event"] == "action" and not event["success"]
-                            and event["status"] != records.ENDPOINT_RETRY_REQUIRED):
+                            and event["status"] not in records.TCP_RETRY_STATUSES):
                         episode.update(failure_category=event["status"], reason=event["stop_reason"])
 
                 options = dict(
@@ -405,10 +405,12 @@ class Experiment:
                 else:
                     session = RobotSession(arm, platform, force=force, contacts=contacts, **options)
                 policy(session)
-                if session.endpoint_retry_pending:
-                    episode.update(failure_category=records.ENDPOINT_RETRY_REQUIRED,
-                                   reason="The episode ended before the endpoint was corrected")
-                action_error = session.action_failed or session.endpoint_retry_pending
+                if session.retry_pending:
+                    reason = ("The episode ended before the endpoint was corrected"
+                              if session.endpoint_retry_pending
+                              else "The episode ended before the interrupted TCP action recovered")
+                    episode.update(failure_category=session.retry_pending, reason=reason)
+                action_error = session.action_failed or session.retry_pending is not None
                 before_evaluation = float(platform.sim_time_s())
                 elapsed = before_evaluation - initial_sim_s
                 if not math.isfinite(elapsed) or elapsed < 0:
