@@ -45,6 +45,8 @@ if not result["settled"]:
 
 在固定周期里，控制器重复计算目标 TCP、转换为末端目标、推进物理步、读取实际位姿，再按误差调整轨迹速度。返回物理轨迹时间、收敛时间、结束原因和采样误差。调用方依据这些字段判断动作是否完成，并把测量结果和平台评估证据一起保存。
 
+`MotionContract.path_position_limit_m` 默认在轨迹位置偏差超过 40 毫米时停止当前动作并报告实测偏差。轨迹偏差、终点超差、收敛窗口耗尽和保持漂移都允许策略用新观测在同一回合恢复。平台超限仍通过 `MotionLimitError` 报告，由回合终止逻辑处理。
+
 `motion_context` 支持 `empty`、`contact_possible`、`visually_held` 和 `unknown`。声明空载前应审查场景并确认夹爪打开。闭爪后使用 `contact_possible`，取得当前抬升图像并确认持物后才使用 `visually_held`。夹爪开度和 TCP 稳定用于控制收敛，最终夹持判据由任务层验证。
 
 ## 接入后的检查顺序

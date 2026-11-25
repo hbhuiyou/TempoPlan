@@ -1,6 +1,6 @@
-"""Resume a LabUtopia plan after reobserving a stable TCP endpoint miss."""
+"""Resume a LabUtopia plan after reobserving an interrupted TCP move."""
 
-from robot_base.records import ENDPOINT_RETRY_ACTIONS, ENDPOINT_RETRY_REQUIRED
+from robot_base.records import TCP_RETRY_STATUSES
 
 
 def execute_tcp_plan(session, actions, observation, views, *, replan):
@@ -11,25 +11,21 @@ def execute_tcp_plan(session, actions, observation, views, *, replan):
     """
     index = 0
     while index < len(actions):
-        pending = actions[index:]
-        reports = session.execute_plan(
-            pending, measurement_id=observation["measurement_id"],
-            retry_endpoint=any(action.name in ENDPOINT_RETRY_ACTIONS for action in pending),
-        )
+        reports = session.execute_plan(actions[index:], measurement_id=observation["measurement_id"])
         result = reports[-1]
-        if result["status"] != ENDPOINT_RETRY_REQUIRED:
+        if result["status"] not in TCP_RETRY_STATUSES:
             return result["success"]
 
         index += len(reports) - 1
-        while result["status"] == ENDPOINT_RETRY_REQUIRED:
+        while result["status"] in TCP_RETRY_STATUSES:
             observation = session.observe(views)
             try:
                 actions = replan(observation, actions, index)
             except ValueError as exc:
-                print(f"TCP endpoint correction could not locate the target: {exc}", flush=True)
+                print(f"TCP recovery could not locate the target: {exc}", flush=True)
                 return False
             result, = session.execute_plan(
-                [actions[index]], measurement_id=observation["measurement_id"], retry_endpoint=True,
+                [actions[index]], measurement_id=observation["measurement_id"],
             )
         if not result["success"]:
             return False

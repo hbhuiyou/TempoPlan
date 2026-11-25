@@ -31,7 +31,9 @@ python -m examples.minimal_task demo --directory results/my_first_run
 
 开发、恢复、调参与正式测试使用平台规定的同一单回合时限。闭爪动作完成但审图发现未抓住时，可根据新观测在剩余时间内继续重抓。全部重抓与最终核验共用同一时限，超时记为失败。
 
-本分支提供 [LabUtopia Level-1 Shake](tasks/shake/README.md#复跑入口复现者自己的实验) 和 [Level-2 Pour Liquid](tasks/pour_liquid/README.md#复跑入口复现者自己的实验)。两页保留原有实验台账和各自的运行命令。新版流程使用新的标定和实验目录，正式放行前核验本实验的首胜记录。两个任务按各自的原生评估器和原任务时限计分，每个正式布局最多运行一次，任务台账写入实验目录下的 `REPORT.md`。Pour 同时保留原生评估器的 `native_summary.json`。
+所有任务共用 TCP 恢复流程。轨迹偏差、终点超差、收敛窗口耗尽或保持漂移会暂停当前计划。策略用新观测在原回合剩余时间内恢复，再继续未执行的步骤。
+
+本分支提供 [LabUtopia Level-1 Shake](tasks/shake/README.md#复跑入口复现者自己的实验) 和 [Level-2 Pour Liquid](tasks/pour_liquid/README.md#复跑入口复现者自己的实验)。任务文档提供各自的运行命令。新版流程使用新的标定和实验目录，正式放行前核验本实验的首胜记录。两个任务按各自的原生评估器和原任务时限计分，每个正式布局最多运行一次，任务台账写入实验目录下的 `REPORT.md`。Pour 同时保留原生评估器的 `native_summary.json`。
 
 任务策略、入口和台账位于 `tasks/`，LabUtopia 适配器集中在 [`platform_adapter/`](platform_adapter/)。[`ShakePlatform`](platform_adapter/shake.py) 接入 Isaac Sim 场景、Franka 控制和 RGB-D 观测。[`PourPlatform`](platform_adapter/pour_liquid.py) 继承它，并接入 Pour Liquid 的场景和原生评估器。
 

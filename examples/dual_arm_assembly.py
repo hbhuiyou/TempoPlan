@@ -34,7 +34,6 @@ class DualArmAssemblyPolicy:
                 return
             feedback = session.execute_plan(
                 plan.actions, arm=plan.arm, measurement_id=observation["measurement_id"],
-                retry_endpoint=plan.retry_endpoint,
             )
             if session.action_failed:
                 return

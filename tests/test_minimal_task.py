@@ -84,7 +84,7 @@ class MinimalTaskTests(unittest.TestCase):
                 self.assertEqual(request["previous_feedback"][0]["status"], ENDPOINT_RETRY_REQUIRED)
                 blocked.side_effect = initial_step
             return {
-                **response, "retry_endpoint": True,
+                **response,
                 "actions": [{"name": "move_tcp_pose", "parameters": {
                     "position_world_m": [.025, 0., .115], "quaternion_wxyz": [1., 0., 0., 0.],
                 }}],

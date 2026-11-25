@@ -175,9 +175,11 @@ def policy(session):
         nonlocal tip
         cup_down = -rotation(current["tcp_pose"]["quaternion_wxyz"])[:, 0]
         held_beaker(current, cup_down_world=cup_down)
+        action = actions[index]
+        if action.name == "hold":
+            return actions
         rim = np.asarray(locate_rim(current, "receiver")["point_world_m"])
         tip = rim + np.r_[-params["tip_offset_m"] * direction, params["tip_height_m"]]
-        action = actions[index]
         corrected = Action(action.name, {**action.parameters, "position_world_m": tip.tolist()})
         return [*actions[:index], corrected, *actions[index + 1:]]
 
