@@ -512,6 +512,8 @@ class ExperimentTests(unittest.TestCase):
         )
         move = Action("move_tcp_pose", {"position_world_m": [.025, 0., .1],
                                        "quaternion_wxyz": [1., 0., 0., 0.]})
+        relative = Action("move_relative", {"delta_world_m": [.025, 0., 0.]})
+        approach_plan = [Action("hold", {"seconds": .05}), relative, Action("close_gripper", {})]
         stop_early = True
         step = self.platform.step
 
@@ -522,11 +524,17 @@ class ExperimentTests(unittest.TestCase):
         def policy(session):
             start = session.observe(["inspection"])["measurement_id"]
             with patch.object(self.platform, "step", side_effect=obstruct):
-                missed, = session.execute_plan([move], arm="cap", measurement_id=start, retry_endpoint=True)
+                held, missed = session.execute_plan(approach_plan, arm="cap", measurement_id=start,
+                                                    retry_endpoint=True)
+            self.assertTrue(held["success"])
+            self.assertEqual(held["plan_id"], missed["plan_id"])
+            self.assertEqual(missed["action"], "move_relative")
             self.assertEqual(missed["status"], ENDPOINT_RETRY_REQUIRED)
             self.assertAlmostEqual(missed["details"]["endpoint_error_m"], .025)
             self.assertTrue(self.platform.stop_called)
             self.assertTrue(session.endpoint_retry_pending)
+            self.assertEqual(session.endpoint_retry_arm, "cap")
+            self.assertEqual(session.grasp_attempts, 0)
             self.assertFalse(session.action_failed)
             if stop_early:
                 return
@@ -537,6 +545,8 @@ class ExperimentTests(unittest.TestCase):
                 session.execute_plan([move], arm="tube", measurement_id=current, retry_endpoint=True)
             with self.assertRaisesRegex(ValueError, "pending endpoint correction"):
                 session.execute(Action("hold", {"seconds": .1}), arm="cap", measurement_id=current)
+            with self.assertRaisesRegex(ValueError, "single TCP move"):
+                session.execute_plan(approach_plan, arm="cap", measurement_id=current, retry_endpoint=True)
             corrected, = session.execute_plan([move], arm="cap", measurement_id=current, retry_endpoint=True)
             self.assertTrue(corrected["success"])
             self.assertFalse(session.endpoint_retry_pending)
@@ -559,7 +569,7 @@ class ExperimentTests(unittest.TestCase):
         events_file = attempt / "events.jsonl"
         events = events_file.read_text(encoding="utf-8").splitlines()
         completed = next(index for index, line in enumerate(events)
-                         if (event := json.loads(line))["event"] == "action" and event["success"])
+                         if (event := json.loads(line)).get("endpoint_retry_enabled") and event["success"])
         events_file.write_text("\n".join(events[:completed]) + "\n", encoding="utf-8")
         write_json(attempt / "episode.json", {**corrected, "events_sha256": sha256(events_file)})
         with self.assertRaisesRegex(ValueError, "unresolved endpoint retry"):

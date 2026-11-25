@@ -7,8 +7,8 @@ from scipy.spatial.transform import Rotation
 
 from robot_base.experiment import VisualReview
 from robot_base.geometry import quaternion, rotation
-from robot_base.records import ENDPOINT_RETRY_REQUIRED
 from robot_base.session import Action
+from tasks.endpoint import execute_tcp_plan
 from tasks.shake.vision import held_beaker
 
 from tasks.pour_liquid.vision import locate_rim
@@ -71,7 +71,8 @@ def policy(session):
     capabilities = session.capabilities()
     if not {"move_tcp_pose", "open_gripper", "close_gripper", "hold"} <= set(capabilities["actions"]):
         raise RuntimeError("Pour Liquid requires Cartesian and gripper actions")
-    observation = session.observe(("overhead", "camera_1"))
+    views = ("overhead", "camera_1")
+    observation = session.observe(views)
     try:
         source = locate_rim(observation, "source")
         receiver = locate_rim(observation, "receiver")
@@ -85,9 +86,6 @@ def policy(session):
     approach /= np.linalg.norm(approach)
     vertical = np.array([0., 0., 1.])
     upright = np.column_stack((vertical, np.cross(approach, vertical), approach))
-    grasp = np.asarray(source["point_world_m"]) - [0., 0., params["grasp_below_rim_m"]]
-    clear = grasp - params["clearance_m"] * approach
-    lift = grasp + [0., 0., params["lift_m"]]
     decision_trace = {
         **case_decision,
         "observed_source_rim_m": source["point_world_m"],
@@ -105,34 +103,43 @@ def policy(session):
             "motion_context": context,
         })
 
+    def grasp_plan(rim):
+        grasp = np.asarray(rim["point_world_m"]) - [0., 0., params["grasp_below_rim_m"]]
+        clear = grasp - params["clearance_m"] * approach
+        lift = grasp + [0., 0., params["lift_m"]]
+        return [
+            Action("open_gripper", {}), move(clear, upright, .10, "empty"),
+            move(grasp, upright, .10, "contact_possible"), Action("close_gripper", {}),
+            move(lift, upright, .11, "contact_possible"),
+        ]
+
+    def recover_grasp(current, actions, index):
+        if index == len(actions) - 1:
+            held_beaker(current)
+            return actions
+        return grasp_plan(locate_rim(current, "source"))
+
+    grasp = grasp_plan(source)
     print("POUR_DECISION " + json.dumps({
-        "stage": "grasp", "source": source, "receiver": receiver, "grasp_m": grasp.tolist(),
+        "stage": "grasp", "source": source, "receiver": receiver,
+        "grasp_m": grasp[2].parameters["position_world_m"],
         "case_decision": case_decision,
         "reference": "LabUtopia PickPour uses a side approach. Development confirmed visual lift verification.",
         "risk": "Check retained beaker before transfer",
     }), flush=True)
-    reports = session.execute_plan([
-        Action("open_gripper", {}), move(clear, upright, .10, "empty"),
-        move(grasp, upright, .10, "contact_possible"), Action("close_gripper", {}),
-        move(lift, upright, .11, "contact_possible"),
-    ], measurement_id=observation["measurement_id"])
-    if not all(report["success"] for report in reports):
+    if not execute_tcp_plan(session, grasp, observation, views, replan=recover_grasp):
         return
-    while True:
-        observation = session.observe(("overhead", "camera_1"))
-        try:
-            body = held_beaker(observation)
-            receiver_rim = np.asarray(locate_rim(observation, "receiver")["point_world_m"])
-        except ValueError as exc:
-            print(f"POUR_ALIGNMENT {exc}", flush=True)
-            return
-        tcp = np.asarray(observation["tcp_pose"]["position_world_m"])
+
+    def locate_pour_target(current):
+        body = held_beaker(current)
+        receiver_rim = np.asarray(locate_rim(current, "receiver")["point_world_m"])
+        tcp = np.asarray(current["tcp_pose"]["position_world_m"])
         if np.linalg.norm(body[:2] - tcp[:2]) > .045:
-            return
+            raise ValueError("The source beaker is no longer aligned with the gripper")
         direction = receiver_rim[:2] - body[:2]
         distance = np.linalg.norm(direction)
         if distance <= 1e-6:
-            return
+            raise ValueError("No horizontal pour approach direction is visible")
         direction /= distance
         axis = approach * np.sign(np.dot(np.cross(approach, vertical)[:2], direction))
         tip = receiver_rim + np.r_[-params["tip_offset_m"] * direction, params["tip_height_m"]]
@@ -141,32 +148,50 @@ def policy(session):
                                "tilt_axis": axis.tolist(), "pour_tcp_m": tip.tolist()})
         _write_decision_trace(decision_trace)
         print("POUR_DECISION " + json.dumps({
-            "stage": "pour_alignment", "measurement_id": observation["measurement_id"],
+            "stage": "pour_alignment", "measurement_id": current["measurement_id"],
             "body_m": body.tolist(), "receiver_rim_m": receiver_rim.tolist(),
             "pour_tcp_m": tip.tolist(), "tilt_axis": axis.tolist(),
-            "remaining_sim_s": observation["remaining_sim_s"],
+            "remaining_sim_s": current["remaining_sim_s"],
         }), flush=True)
-        aligned, = session.execute_plan(
-            [move(tip, upright, .13, "visually_held")],
-            measurement_id=observation["measurement_id"], retry_endpoint=True,
-        )
-        if aligned["status"] != ENDPOINT_RETRY_REQUIRED:
-            break
-    if not aligned["success"]:
+        return tip, axis, direction
+
+    observation = session.observe(views)
+    try:
+        tip, axis, direction = locate_pour_target(observation)
+    except ValueError as exc:
+        print(f"POUR_ALIGNMENT {exc}", flush=True)
         return
 
-    observation = session.observe(("overhead", "camera_1"))
-    tilted = Rotation.from_rotvec(np.radians(params["tilt_deg"]) * axis).as_matrix() @ upright
-    result = session.execute(move(tip, tilted, .24, "visually_held"),
-                             measurement_id=observation["measurement_id"])
-    if not result["success"]:
+    def realign(current, _actions, _index):
+        nonlocal tip, axis, direction
+        tip, axis, direction = locate_pour_target(current)
+        return [move(tip, upright, .13, "visually_held")]
+
+    if not execute_tcp_plan(session, [move(tip, upright, .13, "visually_held")],
+                            observation, views, replan=realign):
         return
-    observation = session.observe(("overhead", "camera_1"))
-    session.execute_plan([
+
+    def recover_tilt_or_return(current, actions, index):
+        nonlocal tip
+        cup_down = -rotation(current["tcp_pose"]["quaternion_wxyz"])[:, 0]
+        held_beaker(current, cup_down_world=cup_down)
+        rim = np.asarray(locate_rim(current, "receiver")["point_world_m"])
+        tip = rim + np.r_[-params["tip_offset_m"] * direction, params["tip_height_m"]]
+        action = actions[index]
+        corrected = Action(action.name, {**action.parameters, "position_world_m": tip.tolist()})
+        return [*actions[:index], corrected, *actions[index + 1:]]
+
+    observation = session.observe(views)
+    tilted = Rotation.from_rotvec(np.radians(params["tilt_deg"]) * axis).as_matrix() @ upright
+    if not execute_tcp_plan(session, [move(tip, tilted, .24, "visually_held")],
+                            observation, views, replan=recover_tilt_or_return):
+        return
+    observation = session.observe(views)
+    execute_tcp_plan(session, [
         Action("hold", {"seconds": params["pour_hold_s"]}),
         move(tip, upright, .13, "visually_held"),
         Action("hold", {"seconds": params["return_hold_s"]}),
-    ], measurement_id=observation["measurement_id"])
+    ], observation, views, replan=recover_tilt_or_return)
 
 
 def review(observe):

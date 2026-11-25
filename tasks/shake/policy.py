@@ -6,9 +6,9 @@ import numpy as np
 
 from robot_base.experiment import VisualReview
 from robot_base.geometry import quaternion, rotation
-from robot_base.records import ENDPOINT_RETRY_REQUIRED
 from robot_base.session import Action
 
+from tasks.endpoint import execute_tcp_plan
 from tasks.shake.vision import held_beaker, locate_beaker
 
 
@@ -17,10 +17,11 @@ def policy(session):
     if not {"move_tcp_pose", "close_gripper", "open_gripper", "hold"} <= set(capabilities["actions"]):
         raise RuntimeError("Shake requires Cartesian and gripper actions")
     view = ("overhead",)
+    held_views = ("camera_1", "overhead")
     observation = session.observe(view)
     try:
         grounding = locate_beaker(observation)
-        target = np.asarray(grounding["point_world_m"])
+        target = np.asarray(grounding["point_world_m"]) - [0., 0., .031]
     except ValueError as exc:
         print(f"Localizing beaker: {exc}", flush=True)
         return
@@ -33,8 +34,6 @@ def policy(session):
     horizontal /= np.linalg.norm(horizontal)
     lateral = np.array([-horizontal[1], horizontal[0], 0.])
     orientation = quaternion(np.column_stack((horizontal, -lateral, [0., 0., -1.])))
-    target[2] -= .031
-    above = target + [0., 0., .20]
     speed = min(.15, capabilities["max_linear_speed_m_s"])
     angular = min(.6, capabilities["max_angular_speed_rad_s"])
 
@@ -49,37 +48,42 @@ def policy(session):
         "approach_direction_world": [0., 0., -1.],
         "risk_checks": ["bounded approach", "verify lift visually before shaking"],
     }), flush=True)
-    reports = session.execute_plan([
-        Action("open_gripper", {}), move(above, speed_m_s=.10),
-    ], measurement_id=observation["measurement_id"])
-    if not all(report["success"] for report in reports):
+    def approach(point):
+        return [Action("open_gripper", {}), move(point + [0., 0., .20], speed_m_s=.10)]
+
+    def reapproach(current, _actions, _index):
+        point = np.asarray(locate_beaker(current)["point_world_m"]) - [0., 0., .031]
+        return approach(point)
+
+    if not execute_tcp_plan(session, approach(target), observation, view, replan=reapproach):
         return
 
-    while True:
-        observation = session.observe(view)
-        try:
-            grounding = locate_beaker(observation)
-        except ValueError as exc:
-            print(f"Localizing grasp endpoint: {exc}", flush=True)
-            return
-        target = np.asarray(grounding["point_world_m"]) - [0., 0., .031]
-        approach, = session.execute_plan(
-            [move(target, "contact_possible", .07)],
-            measurement_id=observation["measurement_id"], retry_endpoint=True,
-        )
-        if approach["status"] != ENDPOINT_RETRY_REQUIRED:
-            break
-    if not approach["success"]:
+    def grasp_position(current, _actions=None, _index=None):
+        nonlocal target
+        target = np.asarray(locate_beaker(current)["point_world_m"]) - [0., 0., .031]
+        return [move(target, "contact_possible", .07)]
+
+    def confirm_held(current, actions, _index):
+        held_beaker(current)
+        return actions
+
+    observation = session.observe(view)
+    try:
+        descent = grasp_position(observation)
+    except ValueError as exc:
+        print(f"Localizing grasp endpoint: {exc}", flush=True)
         return
+    if not execute_tcp_plan(session, descent, observation, view, replan=grasp_position):
+        return
+
     lift = target + [0., 0., .18]
     observation = session.observe(view)
-    reports = session.execute_plan([
+    if not execute_tcp_plan(session, [
         Action("close_gripper", {}), move(lift, "contact_possible", .09),
-    ], measurement_id=observation["measurement_id"])
-    if not all(report["success"] for report in reports):
+    ], observation, held_views, replan=confirm_held):
         return
 
-    observation = session.observe(("camera_1", "overhead"))
+    observation = session.observe(held_views)
     try:
         actual = held_beaker(observation)
     except ValueError as exc:
@@ -101,7 +105,7 @@ def policy(session):
         "observed_body_world_m": actual.tolist(), "anchor_world_m": anchor.tolist(),
         "span_m": span, "first_direction": first,
     }), flush=True)
-    session.execute_plan(shake, measurement_id=observation["measurement_id"])
+    execute_tcp_plan(session, shake, observation, held_views, replan=confirm_held)
 
 
 def review(observe):

@@ -27,7 +27,7 @@ def load_policy(task, **vision):
     return module
 
 
-def make_session(reports, quaternion=(1., 0., 0., 0.)):
+def make_session(reports, quaternion=(1., 0., 0., 0.), position=(.25, .18, 1.)):
     frames = count()
     session = Mock()
     session.capabilities.return_value = {
@@ -36,7 +36,7 @@ def make_session(reports, quaternion=(1., 0., 0., 0.)):
     }
     session.observe.side_effect = lambda views: {
         "measurement_id": str(next(frames)), "remaining_sim_s": 10.,
-        "tcp_pose": {"position_world_m": [.25, .18, 1.],
+        "tcp_pose": {"position_world_m": position,
                      "quaternion_wxyz": quaternion},
     }
     session.execute_plan.side_effect = [
@@ -81,21 +81,75 @@ class EndpointRetryPolicyTests(unittest.TestCase):
         done = "completed"
         for first in (ENDPOINT_RETRY_REQUIRED, "motion_limit"):
             with self.subTest(first=first):
-                session = make_session(((done,) * 5, (first,), (done,), (done,) * 3),
+                session = make_session(((done,) * 5, (first,), (done,), (done,), (done,) * 3),
                                        quaternion=(2**-.5, 0., 2**-.5, 0.))
-                session.execute.return_value = {"status": done, "success": True}
                 with patch("builtins.print"):
                     policy(session)
 
                 calls = session.execute_plan.call_args_list
                 if first == "motion_limit":
                     self.assertEqual(len(calls), 2)
-                    session.execute.assert_not_called()
                     continue
-                self.assertEqual(len(calls), 4)
+                self.assertEqual(len(calls), 5)
                 approach, corrected = calls[1:3]
                 self.assertEqual([call.kwargs["measurement_id"] for call in (approach, corrected)], ["1", "2"])
                 self.assertTrue(all(call.kwargs["retry_endpoint"] for call in (approach, corrected)))
                 self.assertNotEqual(approach.args[0][0].parameters["position_world_m"],
                                     corrected.args[0][0].parameters["position_world_m"])
-                self.assertEqual(session.execute.call_args.kwargs["measurement_id"], "3")
+                self.assertEqual(calls[3].kwargs["measurement_id"], "3")
+                self.assertTrue(calls[3].kwargs["retry_endpoint"])
+
+    def assert_stage_can_recover(self, policy, stage_sizes, stage, index, **pose):
+        completed = "completed"
+        tail_size = stage_sizes[stage] - index - 1
+        reports = [(completed,) * size for size in stage_sizes[:stage]]
+        reports.extend(((completed,) * index + (ENDPOINT_RETRY_REQUIRED,), (completed,)))
+        if tail_size:
+            reports.append((completed,) * tail_size)
+        reports += [(completed,) * size for size in stage_sizes[stage + 1:]]
+        session = make_session(reports, **pose)
+        with patch("builtins.print"):
+            policy(session)
+        calls = session.execute_plan.call_args_list
+        self.assertEqual(len(calls), len(reports))
+        missed, corrected = calls[stage:stage + 2]
+        self.assertTrue(missed.kwargs["retry_endpoint"])
+        self.assertTrue(corrected.kwargs["retry_endpoint"])
+        self.assertNotEqual(missed.kwargs["measurement_id"], corrected.kwargs["measurement_id"])
+        self.assertEqual(len(corrected.args[0]), 1)
+        self.assertEqual(corrected.args[0][0].name, "move_tcp_pose")
+        if tail_size:
+            remaining = calls[stage + 2]
+            self.assertNotEqual(corrected.kwargs["measurement_id"], remaining.kwargs["measurement_id"])
+            self.assertEqual([action.name for action in remaining.args[0]],
+                             [action.name for action in missed.args[0][index + 1:]])
+        completed_grasps = sum(
+            action.name == "close_gripper" and status == completed
+            for call, report in zip(calls, reports) for action, status in zip(call.args[0], report)
+        )
+        self.assertEqual(completed_grasps, 1)
+        self.assertTrue(all(call.kwargs["retry_endpoint"] for call in calls
+                            if any(action.name == "move_tcp_pose" for action in call.args[0])))
+
+    def test_shake_recovery_covers_approach_lift_shake_and_return(self):
+        policy = load_policy(
+            "shake", locate_beaker=lambda observation: {"point_world_m": [.25, .02, .84]},
+            held_beaker=lambda observation: np.array([.25, .02, .99]),
+        ).policy
+        for stage, index in ((0, 1), (1, 0), (2, 1), (3, 0), (3, 5)):
+            with self.subTest(stage=stage, index=index):
+                self.assert_stage_can_recover(policy, (2, 1, 2, 7), stage, index, position=(.25, 0., 1.))
+
+    def test_pour_recovery_covers_grasp_lift_alignment_tilt_and_return(self):
+        def locate(observation, role):
+            return {"point_world_m": [.25, .18 if role == "source" else -.3, .84]}
+
+        held = Mock(return_value=np.array([.25, .18, .9]))
+        policy = load_policy("pour_liquid", locate_rim=locate, held_beaker=held).policy
+        for stage, index in ((0, 1), (0, 2), (0, 4), (1, 0), (2, 0), (3, 1)):
+            with self.subTest(stage=stage, index=index):
+                held.reset_mock()
+                self.assert_stage_can_recover(policy, (5, 1, 1, 3), stage, index,
+                                              quaternion=(2**-.5, 0., 2**-.5, 0.))
+                if stage >= 2:
+                    self.assertIn("cup_down_world", held.call_args.kwargs)

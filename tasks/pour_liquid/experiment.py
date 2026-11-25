@@ -97,7 +97,8 @@ def run(platform, args):
     if args.experiment.exists():
         experiment = Experiment(args.experiment, ROOT)
     else:
-        sources = [ROOT / "tasks/__init__.py", *ROOT.glob("tasks/pour_liquid/*.py"), ROOT / "tasks/pour_liquid/run.sh",
+        sources = [ROOT / "tasks/__init__.py", ROOT / "tasks/endpoint.py",
+                   *ROOT.glob("tasks/pour_liquid/*.py"), ROOT / "tasks/pour_liquid/run.sh",
                    ROOT / "platform_adapter/__init__.py", ROOT / "platform_adapter/pour_liquid.py",
                    ROOT / "platform_adapter/shake.py", ROOT / "tasks/shake/__init__.py", ROOT / "tasks/shake/protocol.py",
                    ROOT / "tasks/shake/experiment.plan.json", ROOT / "tasks/shake/vision.py",

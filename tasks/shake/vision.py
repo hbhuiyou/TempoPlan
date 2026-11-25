@@ -40,8 +40,8 @@ def locate_beaker(observation):
     return point_from_region(observation, view, rim_center, box)
 
 
-def held_beaker(observation):
-    """Detect a visible body below the finger tips in the oblique RGB-D view."""
+def held_beaker(observation, *, cup_down_world=None):
+    """Detect a visible body along the cup axis in the oblique RGB-D view."""
     camera = observation["cameras"]["camera_1"]
     rgb = cv2.imread(camera["rgb"])
     depth = np.load(camera["depth_m"])
@@ -54,7 +54,13 @@ def held_beaker(observation):
         raise ValueError("Held-object check requires the current oblique RGB-D image")
     tcp = np.asarray(observation["tcp_pose"]["position_world_m"])
     delta = points - tcp
-    mask = (np.linalg.norm(delta[..., :2], axis=-1) <= .048) & (delta[..., 2] >= -.10) & (delta[..., 2] <= -.025)
+    if cup_down_world is None:
+        axial = -delta[..., 2]
+        radial = np.linalg.norm(delta[..., :2], axis=-1)
+    else:
+        axial = delta @ cup_down_world
+        radial = np.linalg.norm(delta - axial[..., None] * cup_down_world, axis=-1)
+    mask = (radial <= .048) & (axial >= .025) & (axial <= .10)
     count, _, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8))
     if count < 2 or not np.any((stats[1:, cv2.CC_STAT_AREA] >= 8)
                                & (stats[1:, cv2.CC_STAT_HEIGHT] >= 3)):
