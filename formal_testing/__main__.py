@@ -14,7 +14,8 @@ from robot_base.records import is_scored
 
 
 ROOT = Path(__file__).resolve().parents[1]
-TASKS = {"shake": "LabUtopia Level-1 Shake", "pour_liquid": "LabUtopia Level-2 Pour Liquid"}
+TASKS = {"shake": "LabUtopia Level-1 Shake", "pour_liquid": "LabUtopia Level-2 Pour Liquid",
+         "open_door": "LabUtopia Level-3 Open Door"}
 
 
 def declare(origin, name, layout_file):
@@ -23,7 +24,12 @@ def declare(origin, name, layout_file):
     if not isinstance(seeds, dict) or any(type(seed) is not int or not 0 <= seed < 2**32
                                          for seed in seeds.values()):
         raise ValueError("Use a JSON object mapping each layout ID to an unsigned 32-bit seed")
-    development = {spec["condition"]["layout_seeds"][layout] for layout in spec["development_layouts"]}
+    if "layout_seeds" in spec["condition"]:
+        development = {spec["condition"]["layout_seeds"][layout]
+                       for layout in spec["development_layouts"]}
+    else:
+        development = {spec["condition"]["layouts"][layout][1]
+                       for layout in spec["development_layouts"]}
     if len(set(seeds.values())) != len(seeds) or development.intersection(seeds.values()):
         raise ValueError("Use distinct formal seeds outside the development layouts")
     return FormalBatch.declare(origin, name, seeds, layout_data=seeds)
@@ -86,6 +92,41 @@ def _run_pour(batch, layout, seed, definition, output):
         test_episode.main()
 
 
+def _run_open_door(batch, layout, seed, definition, output):
+    from tasks.open_door import experiment, protocol, run
+
+    index = definition["spec"]["test_layouts"].index(layout)
+    native_object = index % 3
+    material = seed % 5
+    layout_values = [native_object, seed, material]
+    qualification = batch.root / definition["qualification"]
+    calibration = qualification.parent.parent
+    original_run_phase = experiment.run_phase
+
+    def run_one(platform, args):
+        args.experiment = batch.directory
+        saved_layouts = {layout: layout_values}
+        saved_tests = protocol.SPEC["test_layouts"]
+        try:
+            protocol.LAYOUTS.clear()
+            protocol.LAYOUTS.update(saved_layouts)
+            protocol.SPEC["test_layouts"] = [layout]
+            return original_run_phase(platform, args)
+        finally:
+            protocol.SPEC["test_layouts"] = saved_tests
+
+    argv = ["open_door", "test", "--experiment", str(batch.origin.directory),
+            "--calibration", str(calibration), "--layout", layout, "--output", str(output)]
+    import robot_base.experiment as experiment_base
+
+    with (patch.object(sys, "argv", argv),
+          patch.object(protocol, "LAYOUTS", {layout: layout_values}),
+          patch.object(experiment_base, "Experiment", return_value=batch),
+          patch.object(experiment, "Experiment", return_value=batch),
+          patch.object(experiment, "run_phase", run_one)):
+        run.main()
+
+
 def run(batch, task, layout, tool=None):
     with batch.origin._lock():
         definition = batch.check_layout(layout)
@@ -95,8 +136,10 @@ def run(batch, task, layout, tool=None):
         output = Path(mkdtemp(prefix="episode-", dir=launches)) / "output"
         if task == "shake":
             _run_shake(batch, layout, seed, definition, output, tool)
-        else:
+        elif task == "pour_liquid":
             _run_pour(batch, layout, seed, definition, output)
+        else:
+            _run_open_door(batch, layout, seed, definition, output)
 
 
 def main(argv=None):
