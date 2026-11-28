@@ -109,50 +109,24 @@
 
 | 模块 | 作用 | 适合复用的内容 |
 |---|---|---|
-| `modular.programs` | `step/anchor/program_steps` | 用命名观测点 + 相对偏移描述任务；活动旧入口只含四任务，别把发布快照当作当前任务列表 |
+| `modular.programs` | `step/anchor/program_steps` | 用命名观测点和相对偏移描述任务，当前任务见[任务入口](../../tasks/README.md) |
 | `modular.control` | `observe/decide/resolve/validate` | 旧技能的观测校验、锚点解析、动作调度和审计 |
 | `recovery.control` | 有限重抓状态机 | 先判断空抓再退离张爪；新图重新定位；修正需有实质变化；最多两次，不能重置评价 |
-| `generalization.programs` | 当前任务的阶段配方 | 共享关离心机盖、取培养皿等动作组合。退出任务目录的阶段可在历史归档复核 |
+| `generalization.programs` | 当前任务的阶段配方 | 共享关离心机盖、取培养皿等动作组合 |
 | `generalization.observe` | 按需腕部 RGB | 保留固定 RGB-D 几何，不以腕部图像臆造深度 |
 | `generalization.act` | 旧多任务的交互入口和源码记录 | 使用 `planner_state.json`，与新 `controller_state.json` 不兼容 |
-| `recovery.run.verify_base` | 核对冻结 v2 的 13 个执行文件及发布目录 | 新任务组合可以扩展，冻结底层保持原哈希 |
-| `generalization.timing` | UTC/monotonic/boot_id 时间事件、阶段账本 | 可理解其时间机制，但路径绑定历史实验；新比较使用独立账本，不能改写历史完结时钟 |
 
 `recovery.control` 的命令阶段是 `attempt/assess/continue/finish`，新 `cross_robot.control` 是 `pickup/retry/assess/finish`；不得将阶段名称和状态文件互换。
 
-## 6. 近期开发辅助模块
-
-| 模块 / 函数 | 输入与作用 | 尚未保证的部分 |
-|---|---|---|
-| `redevelopment.actions.ground` | 当前图像点/区域 → 保存命名世界点 | 不自动识别语义 |
-| `perform` | 一组受审查 TCP 命令、理由 → 执行及源码/图像记录 | 会捕获异常并返回 `execution_error`，调用者必须检查；它不是完整的有限重抓调度器 |
-| `verify_grasp_pose`（`perform` 的本地命令） | 目标 TCP 与实际 TCP 比较，默认 3 毫米/.03 rad | 不满足则跳过后续闭爪；不能证明物体位置或接触正确 |
-| `assess_grasp/assess_release/finish` | 显式夹持、释放、最终结论记录 | `finish` 只接受其规定的最终结论，不直接替代试管管线的结束接口 |
-| `gap_on_support_plane` | 当前开口像素射线与附近已测水平支撑面相交 | 是带假设的几何推断，开口背景深度不能当支撑高度 |
-| `redevelopment.programs.pose` | 构造 `move_tcp_pose` 字典，默认速度 .18、context unknown | 只是命令工厂，不执行动作、不证明可达 |
-| `petri_pickup` | 前缘点、roll/pitch、默认向内 .020 米 → 抓边动作 | 默认抓点还下降 .008 米；不含抬升证明及最终放置 |
-| `pipette_pickup/carry_object_point` | 由当前表面点估算抓点 / 由物体点偏差调整工具 | 偏移是几何假设；夹持不刚性时需重新观察 |
-| `water_bath_pickup` | 圆柱把手抓取及上提动作组合 | 目前没有水浴锅完整成功证据，不能当作已验证开盖模块 |
-| `redevelopment.clearance.shelf_clearance` | 自身手掌/手指包围盒、已测搁板、物体尺寸 → 可用 TCP 高度/姿态区间 | 不是全臂扫掠碰撞检查；物体可能相对工具旋转 |
-| `cylinder_pad_inset` | 自身手指/手掌几何 + 感知半径 → 夹持插入距离区间 | 包围盒估计不是接触保证 |
-| `redevelopment.perception.fit_vertical_cylinder` | 已审查 ROI、Z 高度带、初始中心 → 圆柱轴/半径与残差 | 仅近竖直圆柱，非自动检测器；倾斜/扩口形状需拒绝或另建模型 |
-| `redevelopment.diagnostics/bridge` 诊断接口 | 接触报告、自身工具几何、只读射线和观察视角调整 | 场景射线/接触信息用于单列的特权诊断，不能混入纯 RGB-D 感知条件；观察视角变动也必须声明 |
-
-归档中的扩展桥接器还有 `set_gripper_fraction`，0 表示按本机描述闭合、1 表示张开；它并非所有后端都提供，而且继承的动作清单尚未列出该扩展。只有明确确认支持此扩展的桥接器才调用；不能假设任何夹爪都有该指令。
-
-## 7. 其余目录的定位
+## 6. 其余目录的定位
 
 | 目录 | 用途 | 新 Agent 应如何处理 |
 |---|---|---|
-| `platform_adapter/config/` | 机器人工具与驱动描述 | 当前布局按实验生成，旧布局位于 `archive/config/`。硬件描述可验证后复用 |
-| `archive/releases/` | 冻结的历史发布 | 保持原样；比对基线，不覆盖 |
+| `platform_adapter/config/` | 机器人工具与驱动描述 | 硬件描述可验证后复用。任务布局在各自的实验目录生成 |
 | `tests/` | 已有接口、几何和控制约束检查 | 修改相应代码时运行相关检查；文档修改不启动仿真 |
-| `archive/policies/`、`archive/cap/vision.py` | 早期试管策略/感知实现 | 历史条件专用；不能无声明替换共同感知模块 |
-| `ablation/` | 固定相机消融与场景特定定位 | 用于相机实验历史复现，非通用语义定位服务 |
-| `archive/staged/`、`archive/feedback/` | 分阶段开发、模型反馈与腕部相机比较 | 保留独立条件，不把旧成绩混为当前 Agent 的测试 |
 | `results/` | 原始结果、源码快照、结论 | 评价证据；旧数据是否对 Agent 可见由实验条件预先决定 |
 
-## 8. 新任务优先修正什么
+## 7. 新任务优先修正什么
 
 1. 目标是否来自当前图像？空心处深度是否取到了背景？单位、像素与外参是否一致？
 2. 抓取点的语义是否正确？表面点、圆柱中心、边缘和夹取中心不能混用。

@@ -8,7 +8,6 @@ from platform_adapter.recovery.bridge import RecoveryBridge
 import numpy as np
 from platform_adapter.cap.equipment import ROOT
 from platform_adapter.recovery.control import execute, predict_target, validate_phase
-from platform_adapter.ablation.io import sha256
 
 
 class RecoveryContracts(unittest.TestCase):
@@ -87,12 +86,5 @@ class RecoveryContracts(unittest.TestCase):
             self.assertEqual(RecoveryBridge(SimpleNamespace(budget=12)).timeout, 12)
             with self.assertRaisesRegex(ValueError, 'platform original deadline'):
                 RecoveryBridge(SimpleNamespace(budget=30))
-
-    def test_archived_v2_executor_matches_its_published_manifest(self):
-        archive = ROOT / 'archive/releases/modular_skills_v2'
-        manifest = json.loads((archive / 'manifest.json').read_text())
-        for name, digest in manifest['files'].items():
-            self.assertEqual(sha256(archive / name), digest, name)
-
 
 if __name__=='__main__':unittest.main()

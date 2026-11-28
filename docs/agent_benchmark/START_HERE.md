@@ -38,8 +38,8 @@
 | 路线 | 适合情况 | 现有入口及边界 |
 |---|---|---|
 | A：统一 TCP 后端 | 抓试管、不同机械臂之间的能力比较 | 当前抓取试管任务通过 `platform_adapter.cross_robot.control` 调用 TCP 后端。 |
-| B：历史多任务技能后端 | 复用已开发的关盖、培养皿、移液枪等组合 | `generalization` + `recovery` + `modular`；历史入口绑定原实验账本和结果位置，不要直接用于新 Agent 正式比较。复用库，在独立实验目录建立薄入口。 |
-| C：近期任务开发辅助层 | 培养皿放入、移液枪放架、水浴锅诊断 | 按本指南的独立开发流程接入。当前任务列表见[任务入口](../../tasks/README.md)。 |
+| B：多任务技能后端 | 复用关盖、取培养皿、转移移液枪或试管放天平的组合 | 通过[任务入口](../../tasks/README.md)启动独立实验，交互决策复用 `platform_adapter` 下的 `generalization`、`recovery` 和 `modular`。 |
+| C：新增任务组合 | 当前任务列表未覆盖的目标 | 按本指南的独立开发流程接入，优先复用当前模块。 |
 
 新 TCP 桥接器明确拒绝旧 `move_relative`、`move_continuous`、`rotate_tool`、`push_relative`、`force_push` 指令。不能把 `MotionSkills.grasp()` 直接接到它上面。选 A 就复用 `pickup_commands`、`move_tcp_pose`、新状态结构；选 B 就使用旧技能接口。不同后端的结果应分组报告。
 
@@ -79,7 +79,6 @@ results/agent_benchmark/<experiment_id>/
 | 夹持证明 | 已有抬升、保持、视觉评估 | 抬升高度、保持时长、真实 `held` 结论 |
 | 放置物体 | `MotionSkills.place` 或 TCP 动作组合 | 目标支撑面、物体与工具偏移、退出方向 |
 | 空抓修正 | `cross_robot.control` 或 `recovery.control` | 新选点、修正方向、剩余次数和时间 |
-| 狭窄搁板 | `redevelopment.clearance.shelf_clearance` | 当前搁板上下界、物体尺寸、进入部件 |
 
 若已有成功任务配方，默认先读并复用配方。若研究目标是“只给基础模块，让 Agent 独立规划”，应在实验开始前统一隐藏成功配方和相关历史结论；该条件必须与“提供配方”分开比较。
 
@@ -120,7 +119,7 @@ p_grasp  = p_world + 本任务声明的几何偏移
 - `uncertain`：补充观察；仍不确定则保守结束，不能改写为成功。
 - 跟踪保护、关节限位等执行异常：保存失败并结束回合；修改任务方案后开启新回合，不清除错误标志。
 
-次数限制由所选调度层实施。`redevelopment.actions.assess_grasp` 只记录结论，不自动执行退离或限制次数；使用该辅助层时，任务适配器须显式执行既定恢复规则。
+抓取次数由 `cross_robot.control` 或 `recovery.control` 的任务状态机限制。通过对应的任务交互入口提交抓取和重试。
 
 第一版就成功时，记录 1 个开发回合和实际花费时间，不人为增加开发修改。开发达到预先声明的资源上限还未成功时，报告未成功及已用资源，首次成功用时保持空值。
 
