@@ -115,7 +115,8 @@ def main():
         'evidence_storage': 'Original losslessly archived run paths, referenced without copying or modification.'})
     study.verify_freeze()
     summary = study.status()
-    if summary['completed'] != 4 or sum(t['successes'] for t in summary['tasks']) != 3:
+    if (summary['completed'] != len(post) or
+            sum(t['successes'] for t in summary['tasks']) != sum(bool(episode['success']) for _, episode in post)):
         raise AssertionError('Imported counts differ from checked source records')
 
     notice = ('# 模型切换说明\n\n系统在第28回合完成后提示模型切换。此目录原有汇总混合了切换前后的回合，'

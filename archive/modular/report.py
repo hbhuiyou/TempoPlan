@@ -322,13 +322,13 @@ def main(do_prune=False):
             r = e['result']; writer.writerow({k: r[k] for k in ['task','layout','release','success','reason','actions','action_error']} |
                 {'sim_s': r['elapsed_sim_s'], 'run': e['run']})
     lines = ['# 共享操作模块：五任务新位置验证', '',
-        '历史实验记录。当前关盖任务已移出活动范围，v1 源码已按用户要求删除；其哈希清单与既有评估结论保留。本命令对历史保留记录进行核对，不重新运行已删除的 v1。当前四任务恢复实验见 ../recovery_round1/REPORT.md。', '',
+        '本命令按冻结版本核对输入回合并生成汇总。', '',
         '每任务三个预采样新位置，零覆盖、零重跑替换；原始评估器与时限保持不变。开发回合不并入下表。', '',
         '| 任务 | 成功 | Wilson 95% 区间 | 冻结版本 |', '|---|---:|---|---|']
     for task in TASKS:
         t = totals[task]; lo, hi = t['wilson_95']
         lines.append(f"| {NAMES[task]} | {t['successes']}/{t['completed']} | {lo:.1%}–{hi:.1%} | {t['release']} |")
-    lines += ['', '这组结果支持共享低层模块被不同任务调用；不支持稳定的新位置泛化。五项任务各有成功开发回合，但移液器、天平与培养皿对姿态、可达性和接触保持仍敏感。', '',
+    lines += ['',
         '关闭任务保留 v1，其他四任务使用 v2。v2 增加连续轨迹与关节速度前馈，扩展侧向接近和放置退离参数。移动、旋转、夹爪、限幅力交互等方法的 AST 相同比较见 analysis.json；不能宣称五项使用完全相同的整套冻结源码。', '',
         '逐次结果见 episodes.csv；所有开发、探测、暂停和基础设施中断记录见 episodes.json；来源核验和方法复用计数见 analysis.json 与各回合 audit.json。具体失败、原评估判据和适用边界见 CONCLUSIONS.md。', '',
         '核验先于清理。删除后保留图像哈希、原始指标、语义判断、锚点来源和操作记录，但哈希不能恢复图片；不得声称清理后仍能从原始图像独立复查。']

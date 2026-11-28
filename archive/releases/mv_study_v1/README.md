@@ -8,5 +8,3 @@
 cd '/root/Coding Agent'
 PYTHONDONTWRITEBYTECODE=1 /isaac-sim/python.sh -u -m ablation.run compare mv_study_v1 --tag NEW_TEST_TAG
 ```
-
-本版本对应正式记录 `results/mv_paired_20/`。完整方案见 `ablation/STUDY.md`，结果以该目录最终 `REPORT.md` 与 `completion_audit.json` 为准。运行中的中间统计不代表最终结论。

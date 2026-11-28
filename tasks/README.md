@@ -10,6 +10,6 @@
 | [从培养箱取出培养皿](take_out_the_petri_dish/) | `frozen_v2` | [取皿配方](../platform_adapter/generalization/programs.py)复用[侧向抓取与退出动作](../platform_adapter/modular/programs.py)。重新定位培养皿边缘，再完成取出。 |
 | [离心管放电子天平](place_the_centrifuge_tube_on_the_balance/) | `frozen_v2` | [取管与放置阶段](place_the_centrifuge_tube_on_the_balance/policy.py)。从当前图像定位管盖和秤盘轮廓。固定视角难以确认夹持时用腕部图像核验。释放、退离后审图确认稳定。 |
 
-统一入口和回合目录见[项目 README](../README.md)。上述五个任务已有历史完整批次。新实验仅以自己的评估、动作和图像记录放行并计分。
+统一入口和回合目录见[项目 README](../README.md)。新实验仅以自己的评估、动作和图像记录放行并计分。
 
 移液枪抓取阶段通过 `platform_adapter.generalization.act.act` 的 `attempt` 执行，以 `assess` 提交抬升后的视觉结论。确认 `held` 后，用 `continue` 分段调用搬运，每段之后重新观察。天平任务的放置阶段复用同模块的 `skills`，在已核验夹持后执行运输、释放和退出。每轮最多两次真实抓取，重抓从当轮的新图像确定接触点。

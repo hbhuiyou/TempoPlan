@@ -2,8 +2,6 @@
 
 ## 当前代码已经做到哪一步
 
-上一轮任务泛化中，11 个任务的 33 个正式新位置回合通过了 18 次。Nero 从摇床取锥形瓶通过了 1/3，其余任务使用 Franka。Nero 已经复用了 v2 的一部分运动执行逻辑，并加入了自己的工具点标定、重力补偿和姿态收敛检查。下一步需要补的是**同一任务、同一套程序、不同机械臂**的对照，因为现有结果中，换机械臂的同时也换了任务。 [上一轮实验记录](<E:/Coding Agent/generalization/README.md:5>) · [Nero 执行适配](<E:/Coding Agent/generalization/nero_bridge.py:119>)
-
 Pipette 已经有换臂所需的底座。我离线调用了 `with_robot()`，确认同一个取试管任务可以生成 Franka、Nero 和 xArm7 三种预设。三种预设保留场景和物体随机化配置，并替换机器人资产、初始位姿和相机绑定。现有实验入口仍根据任务预设选择机械臂，只接受 Franka 和 Nero。**入口接通只是第一步，真正影响迁移的是上层技能如何解释工具位姿和夹爪状态。** [Pipette 机器人注册表](E:/Pipette/Scripts/Robot/robot_registry.py:347) · [换臂函数](E:/Pipette/Scripts/Data/task_registry.py:233) · [现有实验入口](<E:/Coding Agent/generalization/run.py:44>)
 
 ## 跨机械臂模块怎么实现
@@ -23,5 +21,3 @@ Pipette 已经有换臂所需的底座。我离线调用了 `with_robot()`，确
 3. **把直接迁移和现场适配分别计分。** 直接迁移组冻结任务程序和恢复规则，新臂只做与任务无关的标定。现场适配组允许模型根据失败证据改程序，记录改动和耗时，再到独立位置复测。首轮可先用每任务 10 个配对位置，三台臂、两个任务共 60 个正式回合。逐机型、逐任务报告成功数，并保留不可达和失败回合。若另测三台臂的共同可达区域，应在正式测试前固定布局并单独报告。
 
 CaP-X 的 §2 和 §4.3 支持把任务空间原语与机器人执行接口分层，论文也明确说明了从单臂到双臂需要调整控制原语。WetRobo 的 §III-B 则提供了现场适配的对照思路。两间实验室使用同型 Piper 臂，但夹爪、相机和环境不同，Agent 在两地分别调整程序后，瓶盖任务各通过 10/10。这两篇论文对应了你可以分别回答的两个问题：**同一程序能否直接换臂，以及直接迁移失败后，Agent 能否用现场证据修好。** :codex-file-citation{path="C:/Users/jhb/Desktop/论文new/模型/Cap-X.pdf" purpose="source"} :codex-file-citation{path="C:/Users/jhb/Desktop/论文new/模型/WetRobo.pdf" purpose="source"} [CaP-X 论文页](https://proceedings.mlr.press/v306/fu26u.html) · [WetRobo 论文页](https://arxiv.org/abs/2609.18435)
-
-本次完成了源码审阅、三种机器人预设的离线核查和 11 项相关单元检查。当前 Windows 环境缺少完整测试依赖和项目使用的 Isaac Sim 运行入口，跨臂仿真仍待验证。这一轮只做分析，未修改代码。

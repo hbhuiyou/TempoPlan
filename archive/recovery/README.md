@@ -1,6 +1,6 @@
 # v2 四任务有限重抓
 
-当前任务为取试管、移液器转移、离心管放天平、培养皿取出。关盖已从活动入口与工作区任务组合移除，`releases/modular_skills_v1` 已删除，历史结论与退役清单保留。`releases/modular_skills_v2` 保持原哈希，其原始快照不作为活动任务列表；工作区的任务组合只包含四项。
+v2 有限重抓入口包含取试管、移液器转移、离心管放天平和培养皿取出。
 
 底层运动、感知、夹取、连续轨迹和桥接器共 13 个运行文件逐项匹配 v2。新增 `recovery.control` 负责恢复状态与次数限制，`recovery.bridge` 仅封装恢复时间预算及原时限评估快照，`recovery.run` 提供四任务入口和独立布局。每回合保存恢复层及辅助依赖的源码快照与哈希，不把新调度层冒充旧 v2 原本就具有的能力。
 
@@ -20,7 +20,6 @@ ready → attempt → pending_verification
 cd '/root/Coding Agent'
 export PYTHONDONTWRITEBYTECODE=1
 /isaac-sim/python.sh -m unittest discover -s tests
-/isaac-sim/python.sh -m recovery.report
 # 使用独立 tag，不能覆盖已有回合：
 /isaac-sim/python.sh -m recovery.run run --task pick_up_the_tube --layout pilot_00 --tag NEW_TAG
 # 启动后由模型获取并实际查看图像：
@@ -35,9 +34,4 @@ export PYTHONDONTWRITEBYTECODE=1
 - `phase=assess`：不给 steps，由模型提供 `verdict=held/empty/lost/uncertain`，程序生成对应动作。
 - `phase=continue`：已确认持有后执行移动、旋转或放置；准备阶段也可先旋转。
 - `phase=finish`：单独提交最终观测结论，结束同一评估回合。
-
-第一轮四个自然回合中，取试管成功（4.75 s），移液器、天平、培养皿分别在接近、搬运或退出时失败。三个自然回合曾确认持有目标，但只有一个完成完整任务。单独的受控空抓验证第二次夹取成功（7.117 s），不能用来估计自然恢复成功率。
-
-原几何、保持判据与任务时限均按平台配置执行，截止快照单独写入 `private/original_deadline.json`。受控验证在 7 秒快照已达标，但完整回合结束稍晚于 7 秒，所以严格的原时限内结束结果仍为否。本轮没有配对单次组，且预算与部分组合参数变化，不能直接与旧成功率相减解释为重试收益。详见 [首轮报告](../results/recovery_round1/REPORT.md)。
-
-42 项检查通过。原始图片和深度在审计后清理，保留逐次指标、文字判断、图像哈希、定位锚点、技能调用、压缩轨迹及调度层源码快照。清理后可以重建报告，但不能重新查看已删除图像。
+原几何、保持判据与任务时限由平台配置提供。截止快照单独写入 `private/original_deadline.json`，与完整回合结束时的严格时限评分分别记录。

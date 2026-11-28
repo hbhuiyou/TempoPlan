@@ -30,8 +30,8 @@
 | 如何比较 DeepSeek 与其他 Agent 的开发回合、用时和成功率 | [EVALUATION.md](EVALUATION.md) |
 | 如何让 Agent 以后只接收目标 | [PROMPT.md](PROMPT.md) |
 | 每个实验如何记录 | [experiment.template.json](experiment.template.json) |
-| 当前跨臂后端与新机械臂接入 | [跨臂资料](../../archive/cross_robot/README.md)、[当前运动资格入口](#可选的-tcp-运动资格) |
-| 旧多任务技能及重抓 | [任务入口](../../tasks/README.md)、[历史恢复说明](../../archive/recovery/README.md) |
+| 当前跨臂后端与新机械臂接入 | [平台适配器](../../platform_adapter/README.md)、[当前运动资格入口](#可选的-tcp-运动资格) |
+| 多任务技能及重抓 | [任务入口](../../tasks/README.md)、[模块手册](MODULES.md) |
 
 ## 3. 先选择兼容的执行路线
 
@@ -39,7 +39,7 @@
 |---|---|---|
 | A：统一 TCP 后端 | 抓试管、不同机械臂之间的能力比较 | 当前抓取试管任务通过 `platform_adapter.cross_robot.control` 调用 TCP 后端。 |
 | B：历史多任务技能后端 | 复用已开发的关盖、培养皿、移液枪等组合 | `generalization` + `recovery` + `modular`；历史入口绑定原实验账本和结果位置，不要直接用于新 Agent 正式比较。复用库，在独立实验目录建立薄入口。 |
-| C：近期任务开发辅助层 | 培养皿放入、移液枪放架、水浴锅诊断 | 历史 `redevelopment` 源码见[归档](../../archive/README.md)，当前任务列表见[任务入口](../../tasks/README.md)。 |
+| C：近期任务开发辅助层 | 培养皿放入、移液枪放架、水浴锅诊断 | 按本指南的独立开发流程接入。当前任务列表见[任务入口](../../tasks/README.md)。 |
 
 新 TCP 桥接器明确拒绝旧 `move_relative`、`move_continuous`、`rotate_tool`、`push_relative`、`force_push` 指令。不能把 `MotionSkills.grasp()` 直接接到它上面。选 A 就复用 `pickup_commands`、`move_tcp_pose`、新状态结构；选 B 就使用旧技能接口。不同后端的结果应分组报告。
 
@@ -184,7 +184,7 @@ packet = execute(
 
 每个 Agent 使用自身本次实验的会话记忆或独立文件记录形成经验。共享源码和任务配方属于共同基线，作者及其他 Agent 的历史结果默认不可见。实验开始时声明记忆保存方式与测试时的更新规则。90/10 表达成功经验优先、失败经验辅助的分析顺序；动作参数由当前观测和冻结规则确定。
 
-`tasks` 为[五个已完成历史批次的 Pipette 任务](../../tasks/README.md)准备独立目录。`prepare` 从原生注册表读取时限，生成每任务一个 `dev_0` 和 100 个测试布局，保存本批模型条件和源码快照。开发证据来自各任务自己的 `development`。比较独立开发能力时，先完成第 4 节的自身开发与冻结流程。
+`tasks` 为[五项 Pipette 任务](../../tasks/README.md)准备独立目录。`prepare` 从原生注册表读取时限，生成每任务一个 `dev_0` 和 100 个测试布局，保存本批模型条件和源码快照。开发证据来自各任务自己的 `development`。比较独立开发能力时，先完成第 4 节的自身开发与冻结流程。
 
 为每个 Agent 和批次指定独立输出目录，在具备 Isaac Python 与 Pipette 环境的项目根目录执行下面的准备、开发命令。准备阶段冻结提供的代码并生成本次布局，全部开发与测试记录写入本次目录。
 

@@ -91,5 +91,5 @@
     "gripper_velocity_gain_scale": 0.01,
     "gripper_effort_limit": 5.0
   },
-  "experimental_note": "Versioned contact compliance test after tube ejection with generic gripper10000/1000/1000. Arm4000/120 from empty probe. Gripper200/10, native revolute effort capped5Nm. No mounting, joint limit, collision or task target modifications. Empty gripper qualification required."
+  "experimental_note": "Contact compliance profile. Arm stiffness/damping 4000/120. Gripper stiffness/damping 200/10, with native revolute effort capped at 5 Nm. Empty gripper qualification required."
 }
