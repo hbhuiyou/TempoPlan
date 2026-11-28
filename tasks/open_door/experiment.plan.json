@@ -1,0 +1,56 @@
+{
+  "spec": {
+    "development_layouts": ["dev_00", "dev_01", "dev_02"],
+    "test_layouts": ["test_00", "test_01", "test_02", "test_03", "test_04", "test_05"],
+    "original_deadline_s": 16.666666666666668,
+    "required_verdict": "door_open_and_tool_clear",
+    "condition": {
+      "platform": {
+        "name": "LabUtopia",
+        "engine": "isaacsim",
+        "sdk_version": "5.1",
+        "adapter_revision": "platform_adapter/open_door.py",
+        "control_dt_s": 0.016666666666666666,
+        "determinism": "statistical",
+        "launch_model": "in_process"
+      },
+      "task": "Level3_open",
+      "model": "Deterministic RGB-D geometry",
+      "prompt_revision": "AGENTS.md",
+      "evaluator_revision": "OpenTaskController._check_success",
+      "case_reference": {
+        "mode": "frozen_reference",
+        "decision_priority": "90/10",
+        "success_role": "primary_judgment",
+        "failure_role": "risk_review_and_refinement",
+        "initial_case_ids": []
+      },
+      "layouts": {
+        "dev_00": [0, 121, 0],
+        "dev_01": [1, 223, 0],
+        "dev_02": [2, 327, 0],
+        "test_00": [0, 1843, 1],
+        "test_01": [0, 2971, 2],
+        "test_02": [1, 3199, 3],
+        "test_03": [1, 4217, 4],
+        "test_04": [2, 5557, 0],
+        "test_05": [2, 6857, 1]
+      },
+      "layout_fields": ["native_object_index", "position_seed", "native_material_index"]
+    },
+    "max_unscored_retries": 2,
+    "require_gripper": true,
+    "test_review_source": "self_reviewed",
+    "policy_config": {"max_grasp_attempts": 2, "max_recoveries_per_action": 2}
+  },
+  "source_files": [
+    "AGENTS.md",
+    "platform_adapter/__init__.py",
+    "platform_adapter/shake.py",
+    "platform_adapter/open_door.py",
+    "tasks/__init__.py",
+    "tasks/open_door/experiment.plan.json",
+    "tasks/open_door/run.sh"
+  ],
+  "qualification": "calibration/qualification/qualification.json"
+}
