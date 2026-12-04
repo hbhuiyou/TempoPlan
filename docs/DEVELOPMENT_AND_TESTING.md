@@ -1,83 +1,87 @@
-# 任务开发与独立测试
+# Task development and independent testing
 
-## 开始前
+## Before starting
 
-开发、重抓、调参测试和正式测试统一使用仿真平台规定的单回合原始时限。所有动作、重抓和稳定核验共用该回合剩余时间。超时回合计为失败，无法作为首次成功或自动冻结依据。开发总墙钟与单回合仿真时限分别计量。
+Use the platform's original per-episode deadline for development, grasp retries, tuning, and formal testing. All actions, retries, and stability checks share the remaining time. A timeout counts as a failure and cannot qualify as a first success or trigger freezing. Track total development wall time separately from the per-episode simulation time budget.
 
-实验使用 `original_deadline_s` 声明原始时限。运行器在重置前用平台的 `task_deadline_s(layout_id)` 逐布局核对，评分以 `success_within_original_deadline` 为准。
+Declare `original_deadline_s` in the experiment. Before reset, the runner checks it for each layout using the platform's `task_deadline_s(layout_id)`. Score episodes using `success_within_original_deadline`.
 
-1. 复制 [实验模板](experiment.template.json) 为独立的计划文件。填写布局、原任务时限、基础设施重跑上限、参考案例范围、源码文件和标定资格路径。按[运行示例](WORKFLOW.md#开发冻结和独立测试)把 `spec`、`source_files` 和 `qualification` 传给创建入口，由它生成实验目录和 `experiment.json`。
-2. 运行器从创建实验起记录开发墙钟，到首次完整成功为止。创建前已发生的读模块、调参和排错用时另行记录。独立标定和纯检查另列，实验内暂停可用 `pause_development()` 和 `resume_development()` 记录。
-3. 先执行 [平台接入检查](PLATFORM_ADAPTER.md)。任务适配器从平台获得当前观测和能力，使用公共 TCP、工具变换和 RGB-D 辅助函数组合动作。
+1. Copy the [experiment template](experiment.template.json) to a separate plan. Declare layouts, the original deadline, retry limits for infrastructure failures, reference episode scope, execution sources, and calibration qualification paths. Pass `spec`, `source_files`, and `qualification` to the creation entry point shown in the [workflow](WORKFLOW.md#development-freezing-and-independent-testing) to generate the experiment directory and `experiment.json`.
+2. The runner measures development wall time from experiment creation to the first complete success. Record earlier work such as finding modules, tuning, and debugging separately. List standalone calibration and inspection separately. Use `pause_development()` and `resume_development()` for pauses within the experiment.
+3. Complete the [platform integration checks](PLATFORM_ADAPTER.md). Get observations and capabilities from the adapter, and compose actions with the shared TCP, tool transform, and RGB-D helpers.
 
-## 开发与首次成功
+## Development and first success
 
-- 闭爪动作完成后抬升并审图。确认未抓住时，模型可用新观测重新定位，在原任务时限内明确发令重抓。每份计划至多闭爪一次，所有闭爪尝试记入同一回合的 `grasp_attempts`。动作执行失败、运动保护或动作状态不明时结束并保留该回合。
-- 任务策略根据当前图像与同一次测量的深度和外参选点。评估器单独负责真值和判据。对抓取，闭爪后抬升并看图，对放置，审核释放、工具退出和物体稳定。
-- 首次完整成功以无动作错误、任务评估通过及最终视觉证据为准。统一记录原任务时限内成功。保存计数和开发到首次成功的墙钟，再冻结代码、模型、提示词、配置、标定和评分规则。
-- 每次执行使用新的回合目录，保存运行身份、布局 ID、来源哈希、动作、观测、失败原因及停止机制。历史结果和失败样本保持可追溯。
+- After the gripper closes, lift and inspect the image. If it missed the object, use a fresh observation to localize it again and explicitly command another grasp within the original deadline. Each plan can close the gripper at most once. Count all closes from the same episode in `grasp_attempts`. End and preserve the episode after an action execution failure, platform motion protection, or unavailable state.
+- A task policy selects targets from current images and the depth and extrinsics of the same measurement. The evaluator handles private ground truth and applies the task criteria. Verify a grasp by lifting and inspecting it. Verify placement by checking release, tool withdrawal, and stability.
+- A complete first success requires a passing task evaluation, final visual evidence, and successful actions within the original deadline. Record development episodes and wall time to first success. Freeze the execution code, model, operational prompts, configuration, calibration, and scoring rules. Documentation may be edited or translated after freezing.
+- Use a fresh directory for each episode. Save the run identity, layout ID, source hashes, actions, observations, failure reasons, and stop mechanism. Retain historical results and failed attempts.
 
-## 冻结后的独立测试
+## Independent testing after freezing
 
-1. 在每个正式批次启动前声明独立于开发的新布局。已有可核验首胜时，可直接[声明新的正式批次](TEST_BATCHES.md)使用新布局。对比不同 AI 时统一布局、机械臂、驱动、控制器、模型可见信息和任务限时。整个正式批次使用同一份执行代码和已声明的实验条件。
-2. 每个位置计一次最终成绩，同回合内重抓共用原任务时限。基础设施错误单列并保留证据，可按声明的重跑上限重新执行该布局。
-3. 平台评估器输出任务通过与否和原因。运行器记录仿真时间和动作错误。视觉审查输出结论、证据路径和审查来源。调用 [score_episode](../robot_base/evaluation.py) 按平台原始时限计算结果。有模型自评的结果标记 `self_reviewed`，正式比较优先采用固定独立审核。
-4. 发布实际完成数、有效样本内的成功数、未完成数、失败类别、物理仿真时间及端到端墙钟。可用 `wilson_interval` 计算 95% 区间。空测试批次标为未测。
+1. Declare new layouts independent of development before each formal batch. With a verifiable first success, you can [declare another formal batch](TEST_BATCHES.md) for new layouts. For comparisons between agents, keep the layouts, robots, drives, controllers, information available to the models, and task deadline consistent. Use one frozen execution version and the declared conditions for the entire batch.
+2. Score each layout once. Grasp retries in the same episode share the original deadline. Track infrastructure failures separately and retain their evidence. The layout may be retried within the declared retry limit.
+3. The native evaluator reports pass or fail and a reason. The runner records simulation time and action errors. The visual review supplies the verdict, evidence paths, and review source. [`score_episode`](../robot_base/evaluation.py) scores the episode against the original deadline. Mark model self-review as `self_reviewed`. Prefer a fixed independent reviewer for formal comparisons.
+4. Report completed and incomplete counts, successes among scored episodes, failure categories, simulation time, and end-to-end wall time. Use `wilson_interval` for a 95% interval. Mark an empty test batch **Not measured**.
 
-### 参考回合的 90/10 决策优先级
+### The 90/10 decision priority for reference episodes
 
-- **成功经验优先**。先参考条件可比、经任务评估和视觉证据确认的成功回合，形成对场景、接近方式、动作顺序、模块和参数选择的主要判断，再结合当前观测确定实际数值。
-- **失败经验辅助**。用相关失败回合检查风险，决定是否补充观测或调整本轮动作与调用参数。实际危险征兆和运动保护触发时立即响应。缺少可比成功案例时记录不足，依据当前观测作出决定。
-- 90/10 表达上述决策顺序和参考侧重。保留案例的原始数值，避免对目标坐标、速度、动作方案或成功率做 90/10 加权平均。案例数量、抽样比例和测试分数各按声明的协议记录。
-- 每轮记录主要参考的成功方法、用来核验的失败风险，以及当前观测如何决定动作、参数和模块选择。
-- 批次开始前声明参考方式。`rolling_completed` 允许参考本批前面已完成且可复核的回合，记录测试顺序和所用案例。`frozen_reference` 使用测试前固定的案例库，适用于检验各轮独立泛化。报告注明所用方式，各有效回合按相同判据计分。
+- **Prioritize successful approaches.** Start with comparable successes confirmed by the evaluator and visual evidence. Use them to decide on an approach, action order, modules, and parameters, then calculate the actual values from the current observation.
+- **Use failures to check risks.** Consult relevant failed episodes to identify risks and decide whether additional observation or an adjustment is warranted. Respond immediately to signs of danger and motion protection. Record the absence of comparable successes and decide from current observations when needed.
+- 90/10 describes decision priority. Retain a reference episode's original values. Avoid weighted averages of coordinates, speeds, plans, or success rates. Record case counts, sampling ratios, and test scores according to the declared protocol.
+- Each episode records the successful approaches considered, the risks checked against failures, and how current observations inform actions, parameters, and module choices.
+- Declare the reference mode before the batch. `rolling_completed` allows completed, verifiable episodes from earlier in the same batch to be used. Record their order and which were used. `frozen_reference` uses a case library fixed before testing and measures independent generalization. Report the reference mode and score every valid episode against the same criteria.
 
-实验使用模板的 `decision_priority`、`success_role` 和 `failure_role` 描述决策原则。
+Describe the reference rules in the template's `decision_priority`, `success_role`, and `failure_role` fields.
 
-### 每轮可在线决定的内容
+### Choices the model can make during an episode
 
-模型根据本轮实际图像、深度与机器人状态，自由选择现有模块、动作顺序和调用参数，包括目标点、TCP 位姿、途经点和速度。平台能力、运动保护和原任务时限约束每次执行。参考案例提供动作结构和判断依据，坐标与距离以当前观测计算。记录每轮引用的案例、实际参数和模块选择理由。
+The model can use actual images, depth, and robot state from the current episode to select existing modules, order actions, and choose parameters such as target points, TCP poses, waypoints, and speeds. Platform capabilities, motion protection, and the original deadline apply. Reference cases inform action structure and judgment. Compute coordinates and distances from the current observation and record the case references, chosen parameters, and rationale.
 
-调整执行代码、模型、评估器、标定或任务时限时，结束并保留当前批次，在新版本中重新验证和冻结。仅更换布局时，创建独立批次并沿用该任务原有的开发首胜和执行冻结。
+When execution code, model, evaluator, calibration, or the task deadline changes, close and retain the current batch, then validate and freeze a new version. For a layout-only change, declare an independent batch using the original task's first success and execution freeze.
 
-单元测试主要检查控制、几何、测量、异常和计分逻辑。平台集成测试另跑环境启动、同步步进、相机坐标、失败后的停止与清理。正式任务仿真保存回合和图像证据。
+Unit tests exercise control, geometry, measurements, error handling, and scoring. Platform integration tests separately exercise startup, synchronized stepping, camera coordinates, stopping after a failure, and cleanup. Save episode records and images for formal task simulation.
 
-使用 [Experiment](../robot_base/experiment.py) 执行上述流程时，原任务时限内首次完整成功会生成 `freeze.json` 和源码快照。正式布局每次启动前核对条件、策略入口、源码和标定证据。默认正式审核使用独立来源，已计分布局不能重复跑。预先声明允许的基础设施重试会创建另一个尝试目录；确认中断进程已停止后，用 `record_interruption()` 保留此前回合的状态。报告由 `summary()` 从回合记录计算。
+[`Experiment`](../robot_base/experiment.py) writes `freeze.json` and a source snapshot after the first complete success within the original deadline. Before each formal layout, it verifies conditions, the policy entry point, execution sources, and calibration evidence. Formal visual review defaults to an independent source. A scored layout cannot be repeated. Declared infrastructure retries create a new attempt directory. After confirming the interrupted process stopped, record it using `record_interruption()`. Use `summary()` to compute the report from episode records.
 
-汇总中的 `started_tests` 按布局计数，失败类别按尝试计数。`test_sim_s` 汇总已有记录的物理时间，并由 `test_sim_measured_attempts` 标明覆盖的尝试数。`calibration_wall_s` 为标定探针执行和判定用时，多臂取各臂之和。
+In summaries, `started_tests` counts layouts and failure categories count attempts. `test_sim_s` aggregates recorded simulation time, and `test_sim_measured_attempts` gives the number of attempts covered. `calibration_wall_s` measures calibration probes and verification, summed across arms for multi-arm tasks.
 
-## 门槛与重跑
+## First-success verification and retries
 
-`run("test")` 在启动仿真前校验冻结条件和源码哈希，并调用 `test_ready()` 重新核验 `first_success` 指向的回合。回合必须在已声明的开发布局完成，且实验定义、源码哈希和策略与冻结记录一致。
+Before launching simulation, `run("test")` checks frozen conditions and execution source hashes, then uses `test_ready()` to verify the episode named by `first_success`. The episode must use a declared development layout and agree with the frozen definition, archived source hashes, and policy.
 
-放行时回读原生评估器结果、`events.jsonl` 的动作反馈和终态视觉审核，用冻结定义里的原任务时限重新计分。审核引用的每张图像必须在该回合目录内，且 SHA-256 与归档一致。记录缺失、互相矛盾或重算失败时拒绝测试，并返回具体原因。新回合以相对于回合目录的路径记录审核图像，便于归档后复核。
+Documentation-only edits can reuse an existing first success, including English translations and later edits to `AGENTS.md`, READMEs, and guides. New freezes exclude Markdown and reStructuredText documentation. Keep task code, operational prompts such as `PROMPT.md` and `prior_protocol.md`, configuration, calibration, evaluators, and deadlines in the execution freeze. Older freezes that archived documentation still verify the original snapshot, while the live documentation can change.
 
-图像或动作日志的归档读取失败时，回合记为 `infrastructure_error`，原因类别为 `evidence_archive`。该尝试保留证据和原因，可按声明的上限重跑。
+The upgrade to English accepts the exact earlier and translated versions of the updated runner, reporting files, and operational prompts. Later changes to execution inputs require a new first success.
 
-完成回合写入 `events_sha256` 和图像哈希。正式放行要求当前版本的首胜记录，升级后使用新实验目录生成证据。`policy_config` 可记录整批固定的设置，当轮决定随动作记录保存。
+The runner reads the native evaluator's result, `events.jsonl` action feedback, and the final visual review, then recalculates the score against the frozen original deadline. Every image cited by the review must be inside the attempt directory and match its archived SHA-256. Missing, inconsistent, or failing evidence blocks testing with a specific reason. New episodes store visual evidence paths relative to the attempt directory.
 
-每个布局只产生一个计分尝试。需要重跑未计分尝试时，调用方在上限内再次提交同一布局：
+If the runner cannot archive or read an image or action log, the attempt is recorded as an `infrastructure_error` with category `evidence_archive`. Keep the evidence and reason and retry within the declared limit.
 
-| 尝试结果 | 判定依据 | 计入成功率分母 | 计入有效执行耗时 | 可否重跑 |
+Completed episodes include `events_sha256` and review image hashes. Formal testing requires a first-success record in the supported schema. Create a new experiment to generate evidence for an incompatible record format. Use `policy_config` for settings fixed across the batch and save each episode's decisions with its action records.
+
+Each layout yields one scored attempt. For unscored attempts, resubmit the same layout within the declared limit:
+
+| Attempt result | Record | In success-rate denominator | In scored execution time | Retry allowed |
 |---|---|---|---|---|
-| 成功 / 失败（正常评分） | `status=completed`，有 `score` | 是 | 是 | 否（布局已计分） |
-| 动作/策略异常（非中断） | `status=execution_error`，`failure_category != interrupted` | 是（计为失败） | 是 | 否 |
-| 评价前启动失败 | `status=infrastructure_error` | 否 | 否 | 是，受 `max_unscored_retries` 限制 |
-| 评价后基础设施或证据归档失败 | `status=infrastructure_error` | 否 | 否 | 是，受同一上限限制 |
-| 评价后中断（操作者确认） | `failure_category=interrupted` | 否 | 否 | 是，受 `max_unscored_retries` 限制 |
+| Success or failure with a normal score | `status=completed` with `score` | Yes | Yes | No |
+| Action or policy exception without interruption | `status=execution_error` and `failure_category != interrupted` | Yes, as a failure | Yes | No |
+| Startup failure before evaluation | `status=infrastructure_error` | No | No | Yes, up to `max_unscored_retries` |
+| Infrastructure or archival failure after evaluation starts | `status=infrastructure_error` | No | No | Yes, under the same limit |
+| Operator-confirmed interruption after evaluation starts | `failure_category=interrupted` | No | No | Yes, up to `max_unscored_retries` |
 
-未计分尝试在汇总中单列，并按失败类别记录。它们不计入 `scored_tests`、`success_rate`、`test_wall_s` 和 `test_sim_s`。`incomplete_tests = planned_tests - scored_tests`。`max_unscored_retries` 在批次开始前声明，默认 10。
+The summary lists unscored attempts separately by failure category. They are excluded from `scored_tests`, `success_rate`, `test_wall_s`, and `test_sim_s`. `incomplete_tests = planned_tests - scored_tests`. Declare `max_unscored_retries` before the batch. Its default is 10.
 
-## 生成任务台账
+## Generate the task ledger
 
-每个任务一个实验目录，实验结束后可用 `robot_base.report.write_task_report` 生成单任务 Markdown 台账：
+Use a dedicated experiment directory for each task. When the experiment ends, use `robot_base.report.write_task_report` to generate a Markdown ledger:
 
-```python
+~~~python
 from robot_base.report import write_task_report
 
-write_task_report(experiment, task_id="pick_up_the_tube", label="抓取试管")
-```
+write_task_report(experiment, task_id="pick_up_the_tube", label="Pick up the tube")
+~~~
 
-台账固定包含结论、指标、测试失败原因与数量、开发阶段失败原因与数量、用时口径，数据来自 `summary()` 和逐回合 `episode.json`；指标直接列出仿真物理时间、测试端到端墙钟、标定用时和 Wilson 95% 区间。`sections=[("控制器错误的逐轮细节", "说明")]` 可追加任务特有的逐轮分析；`reason_labels` 可把原生失败原因映射为中文标签；`tz` 可传 `zoneinfo.ZoneInfo("Asia/Shanghai")` 让时间显示为本地时区。`Agent有效执行耗时` 按 `evaluation_started_epoch` 至 `finished_epoch` 逐轮累加，不含环境启动等待；启动失败和评价后中断只保留次数，不计入用时或成功率分母。
+The ledger contains the conclusion, metrics, failure reasons and counts for testing and development, and timing definitions from `summary()` and each `episode.json`. It reports measured simulation time, end-to-end test wall time, calibration time, and the Wilson 95% interval. Use `sections=[("Controller errors by episode", "Details")]` to add task-specific analysis. Use `reason_labels` to customize native failure labels. Pass `zoneinfo.ZoneInfo("Asia/Shanghai")` as `tz` to show local times. Agent execution time adds `evaluation_started_epoch` to `finished_epoch` intervals from scored episodes. Startup waits and interrupted episodes are excluded from measured time and the success-rate denominator.
 
-最小示例的 `demo` 会在 `run/REPORT.md` 直接生成一份台账，不需要再单独调用 `write_task_report()`。
+The minimal example's `demo` command writes the ledger to `run/REPORT.md`.

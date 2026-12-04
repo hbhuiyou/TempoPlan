@@ -1,137 +1,135 @@
-# 现有模块与参数手册
+# Existing modules and parameters
 
-先确定后端，再调用模块。当前模块统一位于 `platform_adapter/`，例如 `platform_adapter.cap.client`。表中能力来自现有源码，不意味着每个任务、每台机器人已经测试成功。
+Choose a compatible backend before calling a module. The modules below are under `platform_adapter/`, for example `platform_adapter.cap.client`. The listed capabilities come from source code. Individual task and robot combinations still require verification.
 
-## 1. 公共层与两套执行协议
+## 1. Shared components and execution protocols
 
-| 模块 | 作用 / 主要入口 | 关键输入、输出及边界 |
+| Module | Main entry point | Inputs, outputs, and limits |
 |---|---|---|
-| `cap/client.py` | `RobotAPI(run).call(op, **args)` 文件 RPC | 连接已经启动的仿真。默认回复等待 180 秒；这是通信等待上限，不是任务的仿真限时。返回错误必须处理，不重复发动作掩盖未知执行状态。 |
-| `cap/geometry.py` | 原几何校验、反投影 | 世界坐标、米、弧度、wxyz。只做数值几何，不判断物体语义。 |
-| `modular/perception.py` | `point_from_pixel`、`point_from_region` | 当前观测 + 原图像素/区域 → 世界点和来源证据；仅 `top/main` 有标定 RGB-D。 |
-| `ablation/io.py` | `write_json/sha256/load_depth/archive_depths` | 记录、哈希、读取及无损归档；复用它读取已压缩深度，不假设所有历史 `.npy` 仍存在。 |
-| `modular/skills.py` | `MotionSkills`：抓取、搬运、放置、按压 | 旧执行协议，主要面向原 Franka 后端，含手掌参考点和米制手指假设；不是任意夹爪的通用接口。 |
-| `cross_robot/geometry.py` | `tcp_from_ee/ee_from_tcp/gripper_state` | 完整工具平移与旋转、按自身单位归一化夹爪状态；`aperture_m=None` 时不能声称已知夹爪实际宽度。 |
-| `cross_robot/bridge.py` | 新 TCP 执行后端，`move_tcp_pose` | 每物理步换算 TCP→EE，修正 link/COM Jacobian 参考点，按本机配置控制；拒绝旧移动和推压指令。 |
+| `cap/client.py` | File RPC via `RobotAPI(run).call(op, **args)` | Connects to a running simulator. The default 180-second reply timeout applies to communication. Handle errors before submitting more commands. |
+| `cap/geometry.py` | Geometry validation and back-projection | World coordinates, meters, radians, and wxyz quaternions. Performs numerical geometry only. |
+| `modular/perception.py` | `point_from_pixel`, `point_from_region` | Current raw pixel or region plus observation yields a world point and measurement evidence. Only `top/main` provide calibrated RGB-D. |
+| `ablation/io.py` | `write_json/sha256/load_depth/archive_depths` | Record, hash, load, and archive losslessly. Use the loader for compressed historical depths. |
+| `modular/skills.py` | `MotionSkills` grasp, transfer, placement, and press | Legacy Franka-oriented protocol using a palm reference and meter-based fingers. |
+| `cross_robot/geometry.py` | `tcp_from_ee/ee_from_tcp/gripper_state` | Full tool translation and rotation, and gripper normalization in its own units. `aperture_m=None` leaves physical opening unknown. |
+| `cross_robot/bridge.py` | TCP backend, `move_tcp_pose` | Converts TCP to EE each physics step, corrects the link/COM Jacobian reference, and uses robot-specific configuration. Rejects legacy moves and push commands. |
 
-统一 TCP 的工具轴定义是 `+z` 接近轴、`+x` 闭合轴；它们随姿态旋转，不恒等于世界轴。任务目标以世界坐标输入，但姿态是“世界从 TCP”的旋转。
+The TCP tool's approach axis is `+z` and its closing axis is `+x`. They rotate with the tool. Goals use world coordinates and the orientation is the rotation from the TCP frame to the world frame.
 
-## 2. RGB-D 定位：值从哪里来
+## 2. RGB-D localization
 
 ### `point_from_pixel(observation, view, pixel, ...)`
 
-默认 `radius=2`：在所选深度像素周围取 5×5 邻域；`quantile=.5`：使用有效深度中位数；`max_spread_m=.03`：邻域深度跨度过大则拒绝。返回 `point_world_m`、`measurement_id`、像素、深度与样本数量。
+The default `radius=2` samples a 5×5 depth neighborhood. `quantile=.5` selects the median valid depth. `max_spread_m=.03` rejects excessive spread. The result includes `point_world_m`, `measurement_id`, pixel, depth, and sample count.
 
-`depth_pixel` 可指定相邻真实表面的深度采样点，反投影仍沿目标 `pixel` 的射线。只有在几何假设合理并记录来源时才这样使用；不等于已测得不可见目标的真实三维位置。
+`depth_pixel` may select a neighboring sample on the actual surface while back-projecting the ray through `pixel`. Record the source and use this only when the geometric assumption is justified. The method estimates the unobserved location.
 
 ### `point_from_region(observation, view, pixel, box, band_m=.008)`
 
-`box=[x0,y0,x1,y1]` 必须紧贴同一目标，`pixel=[u,v]` 必须在框内。它从区域前表面深度带取样，处理空心管口中心射线穿透问题。它不是自动检测器，也不能分离框内重叠物体。
+Set `box=[x0,y0,x1,y1]` tightly around one target, with `pixel=[u,v]` inside. The helper samples the front surface depth band, which can avoid using background depth through a hollow tube. The caller selects the object and handles overlapping objects.
 
-### 选点与证据
+### Selecting and recording points
 
-- 先实际查看当前 RGB，再给像素；模型不直接猜世界坐标。
-- 原图坐标从左上角开始：u 向右，v 向下。
-- 当前双视图拼图有 28 像素标题。顶视原图坐标为 `(panel_x, panel_y-28)`；主视为 `(panel_x-640, panel_y-28)`。此换算只适用于当前 640×640 图像的 1280×668 拼图。
-- 看图函数返回路径不代表模型看过图。把图像实际交给模型的视觉工具。
-- 腕部相机当前只提供 RGB；可补充夹持/遮挡判断，不能调用上述函数获得腕部三维点。
-- 相机移动后检查图像与外参同步；禁止用旧外参计算新画面。
+- Inspect current RGB before selecting a pixel. Use the measured depth to compute world coordinates.
+- Raw image coordinates start at the upper left, with u right and v down.
+- The current dual-view panel of two 640×640 images is 1280×668 with a 28-pixel heading. Use `(panel_x, panel_y-28)` for the top view and `(panel_x-640, panel_y-28)` for the main view.
+- Open the image with the Agent's vision tool before making visual judgments.
+- The wrist cameras currently supply RGB only and can help verify a grasp or resolve occlusions.
+- After moving a camera, use extrinsics synchronized with the new image.
 
-## 3. 旧后端的已有组合技能
+## 3. Legacy composable skills
 
-入口：`MotionSkills(run, measurement_id)`。由 `modular.control` 审核当前测量、记录选点与技能调用；推荐经该调度层使用，不绕过审计直接操作。
+Instantiate `MotionSkills(run, measurement_id)` through `modular.control`, which validates measurements and records targets and skill calls.
 
-| 方法 | 参数含义 | 已有行为 |
+| Method | Parameters | Behavior |
 |---|---|---|
-| `grasp(point_world_m, clearance_m=.05, descent_speed=.12, continuous=False, approach_direction_world=(0,0,1))` | `point_world_m` 是工具夹取点，不是管口表面；clearance 是接近点到夹取点的距离；direction 从夹取点指向预接近点 | 张爪 → 接近 → 下降 → 闭爪。**不包含证明抬升，也不证明夹住。** |
-| `approach(point_world_m, clearance_m=.05, speed=.25, continuous=False, direction_world=(0,0,1))` | clearance 单位米，允许 .01–.25；方向会归一化 | 根据工具偏移算手掌目标，移动到目标外侧；世界 +Z 接近时先升到较高处 |
-| `descend(point_world_m, speed=.12, continuous=False)` | 工具夹取点及米/秒速度 | 换算工具点为手掌参考目标，移动到位 |
-| `lift(height_m=.05, speed=.25, continuous=False)` | 世界 +Z 抬升高度，.005–.25 米 | 只执行抬升，随后仍须审图 |
-| `place(point_world_m, clearance_m=.05, descent_speed=.12, retreat_m=None, continuous=False)` | 目标是最终工具点；不是直接把物体底面贴到支撑面 | 接近 → 下降 → 张爪 → 世界 +Z 退出；狭窄箱体需定制阶段组合，不能机械套用竖直退出 |
-| `move(delta_m, speed=.20)` | 世界系手掌位移，范数不超过 .8 米 | 分成不超过约 .095 米的小段 |
-| `move_continuous(delta_m, speed=.25)` | 同上，但走连续轨迹 | 不等于新 TCP 后端的 `move_tcp_pose` |
-| `move_to(position_world_m, speed=.20, tolerance=.008, continuous=False)` | 目标是手掌位置；容差 .001–.015 米 | 有界迭代收敛，非工具点接口 |
-| `rotate(rotation_vector_rad)` | 世界系轴角，左乘，弧度 | 自动分段；不是欧拉角，也不是 wxyz |
-| `gripper(closed)` | Python 布尔值 | 开闭夹爪；闭合后的间隙只是证据，不是抓取结论 |
-| `hold(seconds=.5)` | 保持仿真秒，0–4 | 执行物理保持，算入任务时间 |
-| `push(delta_m, speed=.05, tracking_lead_m=.015)` | 有界接触推进；tracking_lead 是跟踪领先距离 | 返回是否完成，不能把接触受阻写成到位 |
-| `force_push(direction=(0,0,-1), force_n=10, travel_m=.10, seconds=1)` | 指令力、行程与时长 | 指令力不是实测接触力；只在支持此动作的旧后端使用 |
-| `press(point_world_m, direction=(0,0,-1), travel_m=.015, dwell_s=2.1)` | 目标、按压方向/行程、保持时间 | 推进到目标 → 按压 → 保持；行程 .001–.05 米 |
+| `grasp(point_world_m, clearance_m=.05, descent_speed=.12, continuous=False, approach_direction_world=(0,0,1))` | The target is the tool's grasp point. Clearance is distance from the approach point to that target. Direction points from grasp to approach. | Opens, approaches, descends, and closes. Follow with a proof lift and visual verification. |
+| `approach(point_world_m, clearance_m=.05, speed=.25, continuous=False, direction_world=(0,0,1))` | Clearance .01–.25 m. Direction is normalized. | Computes the palm goal from the tool offset and moves outside the target. For world +Z, first moves to adequate height. |
+| `descend(point_world_m, speed=.12, continuous=False)` | Tool grasp point and speed in m/s | Converts the tool point to a palm goal and moves. |
+| `lift(height_m=.05, speed=.25, continuous=False)` | World +Z travel of .005–.25 m | Lifts. Follow with image review. |
+| `place(point_world_m, clearance_m=.05, descent_speed=.12, retreat_m=None, continuous=False)` | The target is the final tool point. Account for the offset to the object's support surface. | Approaches, descends, opens, and withdraws in world +Z. Confined spaces need a custom sequence. |
+| `move(delta_m, speed=.20)` | World-frame palm displacement up to .8 m | Splits travel into segments of about .095 m or less. |
+| `move_continuous(delta_m, speed=.25)` | The same displacement on a continuous trajectory | Uses the legacy palm reference. |
+| `move_to(position_world_m, speed=.20, tolerance=.008, continuous=False)` | Palm target and tolerance of .001–.015 m | Settles using bounded iterations. |
+| `rotate(rotation_vector_rad)` | World-frame axis-angle in radians, applied by left multiplication | Automatically splits the rotation into segments. |
+| `gripper(closed)` | Python boolean | Opens or closes. Use the measured opening as supporting evidence and inspect the grasp visually. |
+| `hold(seconds=.5)` | 0–4 simulation seconds | Advances physics while holding. Counts in the task budget. |
+| `push(delta_m, speed=.05, tracking_lead_m=.015)` | Bounded advance. `tracking_lead_m` is the tracking lead distance. | Reports completion or blockage. |
+| `force_push(direction=(0,0,-1), force_n=10, travel_m=.10, seconds=1)` | Commanded force, travel, and duration | Available only on a compatible legacy backend. The force is a command. |
+| `press(point_world_m, direction=(0,0,-1), travel_m=.015, dwell_s=2.1)` | Target, press direction, travel, and dwell | Advances, presses, and holds. Travel is .001–.05 m. |
 
-抓试管可使用 `grasp(管口点 + [0,0,-.025])`，然后已有 `lift(.05)`、`hold(.5)`。这里 25 毫米是任务偏移，50 毫米是接近间隙或抬升高度；数值相等也不是同一个参数。不要新增 `grasp_tube_v2` 来重复实现这些步骤。
+For tube pickup, use `grasp(rim_world + [0,0,-.025])` followed by `lift(.05)` and `hold(.5)` as applicable. The 25 mm value is the grasp offset and the 50 mm values describe approach clearance or lift height. Reuse these steps when composing the task.
 
-## 4. 新 TCP 后端：推荐跨机械臂路线
+## 4. TCP backend for multiple robots
 
-| 模块 / 接口 | 作用 | 边界 |
+| Module or interface | Purpose | Limits |
 |---|---|---|
-| `cross_robot.recipes.pickup_commands(rim, current_tcp, retry=False)` | 将当前管口世界点变为共同抓取命令序列 | 任务限定为试管；`PARAMETERS` 为模块内默认参数字典，**当前函数没有每次调用的 parameters 参数**。`current_tcp` 当前实现未用于计算，不能假定它提供避障。 |
-| `cross_robot.control.observe(run)` | 读取顶视/主视，存当前状态与审图拼图 | 返回 `panel/robot/phase`；模型仍需实际打开图像 |
-| `cross_robot.control.execute(run, stage, reason, target=None, verdict=None)` | 调度 `pickup/retry/assess/finish`，记录决定、来源与有限恢复 | 只支持试管；默认最多两次抓取；有新图选点与状态机约束 |
-| `RobotAPI.call('move_tcp_pose', ...)` | 完整 TCP 位姿运动 | 参数：`measurement_id`、`position_world_m`、`quaternion_wxyz`、`speed_m_s`，可带 `angular_speed_rad_s`、`motion_context`；省略姿态按实现保持当前姿态 |
-| `cross_robot.motion` | `MotionContract/SmoothGovernor/SettlingMonitor` | 反馈调速和有界收敛；不修改任务判据，不负责判断是否抓住 |
-| `cross_robot.planning.SerialModel` | 自身串联旋转链 FK、限位 IK 筛选 | 输入自身测量模型，不接收目标真值；IK 可行不等于整个路径可达或无碰撞 |
-| `cross_robot.kinematics` | 限位相关运动学计算 | 不按某一台机器人固定七轴写任务 |
-| `cross_robot.qualification` | 实测自身模型、空载运动与夹爪适配，绑定配置与源码 | 新硬件/工具/驱动/源码不匹配则旧资格失效；`motion_only` 不等于抓取适配 |
-| `cross_robot.calibrate/probe/robots` | 工具初估、空载探针、机器人描述适配 | 工具几何初估不是所有物体的抓取标定 |
-| `cross_robot.response_probe/diagnose` | 持物/空载响应测试、日志诊断 | 单独的诊断回合，不混入主任务计时或正式成功率 |
-| `cross_robot.verification.verify_grasp` | 原结果与最后视觉 `held` 结合 | 必须保留真实 `held` 证据，不从夹爪开度自动推断 |
+| `cross_robot.recipes.pickup_commands(rim, current_tcp, retry=False)` | Build the tube grasp sequence from the current rim point | `PARAMETERS` contains defaults. The function accepts no per-call parameters object. It currently leaves `current_tcp` unused. |
+| `cross_robot.control.observe(run)` | Read top and main views, archive state and a review panel | Returns `panel/robot/phase`. Open the image to inspect it. |
+| `cross_robot.control.execute(run, stage, reason, target=None, verdict=None)` | Dispatch `pickup/retry/assess/finish` with rationale, provenance, and bounded recovery | Tube pickup, up to two attempts by default, fresh measurement and state-machine checks. |
+| `RobotAPI.call('move_tcp_pose', ...)` | Move the complete TCP pose | `measurement_id`, `position_world_m`, `quaternion_wxyz`, and `speed_m_s`. Optionally `angular_speed_rad_s` and `motion_context`. Omitting orientation preserves the current orientation. |
+| `cross_robot.motion` | `MotionContract/SmoothGovernor/SettlingMonitor` | Feedback speed control and bounded settling. Task scoring and grasp determination are separate. |
+| `cross_robot.planning.SerialModel` | FK and joint-bounded IK for serial revolute chains | Input is the robot's own measured model. Check path reachability and collision separately. |
+| `cross_robot.kinematics` | Joint-limit-aware kinematics | Works with the robot's actual joint configuration. |
+| `cross_robot.qualification` | Qualify robot model, unloaded movement, and gripper | Matches configuration and sources. Changed hardware, tool, drive, or sources invalidate the record. `motion_only` covers motion only. |
+| `cross_robot.calibrate/probe/robots` | Estimate the tool, probe unloaded motion, adapt robot descriptions | Tool estimates are initial geometry. Verify task grasping separately. |
+| `cross_robot.response_probe/diagnose` | Measure unloaded or holding response and diagnose logs | Separate diagnostic episodes, outside main task timing and scores. |
+| `cross_robot.verification.verify_grasp` | Combine the native result and final visual `held` | Preserve actual visual grasp evidence. |
 
-默认试管配方参数：
+Default tube recipe:
 
-| 参数 | 默认值 | 含义 |
+| Parameter | Default | Meaning |
 |---|---:|---|
-| `approach_tilt_rad` | .65 rad | 任务工具接近倾角，通过完整姿态转换实现 |
-| `clearance_m` | .05 m | 抓取点上方预接近间隙 |
-| `grasp_below_rim_m` | .025 m | 第一次夹取点低于当前管口的距离 |
-| `retry_below_rim_m` | .04 m | 第二次夹取点低于重新观测管口的距离 |
-| `proof_lift_m` | .05 m | 证明抬升高度 |
-| `hold_s` | .5 s | 抬升后保持时间 |
-| `transit_speed_m_s` | .25 m/s | 接近/抬升的共同峰值参数 |
-| `descent_speed_m_s` | .12 m/s | 下降速度 |
-| `max_attempts` | 2 | 单回合最大真实抓取次数 |
+| `approach_tilt_rad` | .65 rad | Tool approach tilt applied through the full orientation transform |
+| `clearance_m` | .05 m | Pre-approach clearance above the grasp point |
+| `grasp_below_rim_m` | .025 m | First grasp below the current rim |
+| `retry_below_rim_m` | .04 m | Second grasp below the newly observed rim |
+| `proof_lift_m` | .05 m | Proof lift height |
+| `hold_s` | .5 s | Hold after lifting |
+| `transit_speed_m_s` | .25 m/s | Peak approach and lift speed |
+| `descent_speed_m_s` | .12 m/s | Descent speed |
+| `max_attempts` | 2 | Maximum actual grasps per episode |
 
-实际策略不是“像素直接当机械臂坐标”：先反投影，再施加任务偏移，再把 TCP 位姿转换为机器人自己的末端参考位姿。
+Back-project the pixel, apply the task offset, then convert the TCP pose to the robot's end-effector pose. To vary parameters, first compose existing motions in an independent task adapter or configuration. For a required public interface extension, save a separate version, record the changes, freeze again, and regenerate any motion qualification for that version. Keep the shared default dictionary stable across Agents.
 
-若要改变这些任务参数，优先在独立任务适配器/配置层组合已有动作。当前默认配方没有参数对象入口，不能假装传入一个不存在的关键字。若确需扩展公共接口，应另存版本、记录差异并重新冻结；使用可选运动资格时，重新生成与源码匹配的记录。不要在共享工作区直接改全局字典让其他 Agent 隐式继承。
+### Motion context
 
-### 运动上下文
-
-| `motion_context` | 使用条件 |
+| `motion_context` | When to use it |
 |---|---|
-| `empty` | 实测夹爪张开且图像确认周围为空载运动；闭合空爪也不能使用此标记 |
-| `contact_possible` | 闭爪后尚未确认夹持，或存在可能接触 |
-| `visually_held` | 已有当前任务视觉 `held` 记录；工具稳定不等于视觉确认 |
-| `unknown` | 无法确定负载状态，使用保守条件 |
+| `empty` | Measured gripper is open and the image confirms unloaded movement. |
+| `contact_possible` | The gripper is closed without a confirmed grasp, or contact is possible. |
+| `visually_held` | Current task evidence confirms `held` visually. |
+| `unknown` | Load is uncertain. Use conservative conditions. |
 
-硬保护目前包括路径位置误差 40 毫米、终点位置 15 毫米、终点姿态 .08 rad。它们不是鼓励使用的夹取误差；小把手/薄边抓取需要更严格的到位检查。不得为了让成绩通过而放宽。
+Hard protection includes 40 mm path position error, 15 mm endpoint position error, and .08 rad endpoint orientation error. Check tight tolerances for small handles and thin edges. Keep protection limits fixed for scoring.
 
-## 5. 多任务组合与恢复模块
+## 5. Task composition and recovery
 
-| 模块 | 作用 | 适合复用的内容 |
+| Module | Purpose | What to reuse |
 |---|---|---|
-| `modular.programs` | `step/anchor/program_steps` | 用命名观测点和相对偏移描述任务，当前任务见[任务入口](../../tasks/README.md) |
-| `modular.control` | `observe/decide/resolve/validate` | 旧技能的观测校验、锚点解析、动作调度和审计 |
-| `recovery.control` | 有限重抓状态机 | 先判断空抓再退离张爪；新图重新定位；修正需有实质变化；最多两次，不能重置评价 |
-| `generalization.programs` | 当前任务的阶段配方 | 共享关离心机盖、取培养皿等动作组合 |
-| `generalization.observe` | 按需腕部 RGB | 保留固定 RGB-D 几何，不以腕部图像臆造深度 |
-| `generalization.act` | 旧多任务的交互入口和源码记录 | 使用 `planner_state.json`，与新 `controller_state.json` 不兼容 |
+| `modular.programs` | `step/anchor/program_steps` | Describe stages with named observation points and relative offsets. See [task entry points](../../tasks/README.md). |
+| `modular.control` | `observe/decide/resolve/validate` | Validate measurements, resolve anchors, dispatch skills, and audit. |
+| `recovery.control` | Bounded grasp retry | Confirm the miss, withdraw and open, relocalize from a fresh image, and make a meaningful correction. Up to two grasps under one evaluation. |
+| `generalization.programs` | Existing task stages | Compositions for closing the centrifuge lid and removing the Petri dish, among others. |
+| `generalization.observe` | Optional wrist RGB | Add a view while retaining calibrated fixed-view RGB-D for geometry. |
+| `generalization.act` | Legacy interaction and execution source archive | Uses `planner_state.json`. TCP interaction uses `controller_state.json`. |
 
-`recovery.control` 的命令阶段是 `attempt/assess/continue/finish`，新 `cross_robot.control` 是 `pickup/retry/assess/finish`；不得将阶段名称和状态文件互换。
+Use `attempt/assess/continue/finish` with `recovery.control` and `pickup/retry/assess/finish` with `cross_robot.control`. Keep their stages and state files separate.
 
-## 6. 其余目录的定位
+## 6. Other directories
 
-| 目录 | 用途 | 新 Agent 应如何处理 |
+| Directory | Contents | How to use it |
 |---|---|---|
-| `platform_adapter/config/` | 机器人工具与驱动描述 | 硬件描述可验证后复用。任务布局在各自的实验目录生成 |
-| `tests/` | 已有接口、几何和控制约束检查 | 修改相应代码时运行相关检查；文档修改不启动仿真 |
-| `results/` | 原始结果、源码快照、结论 | 评价证据；旧数据是否对 Agent 可见由实验条件预先决定 |
+| `platform_adapter/config/` | Robot tool and drive definitions | Verify hardware descriptions before reuse. Generate layouts in the experiment directory. |
+| `tests/` | Interface, geometry, and control checks | Run affected code checks. Documentation edits can be checked without starting simulation. |
+| `results/` | Raw results, source snapshots, and conclusions | Evaluation evidence. Preregister whether historical data is visible to the Agent. |
 
-## 7. 新任务优先修正什么
+## 7. Diagnose a task before extending the modules
 
-1. 目标是否来自当前图像？空心处深度是否取到了背景？单位、像素与外参是否一致？
-2. 抓取点的语义是否正确？表面点、圆柱中心、边缘和夹取中心不能混用。
-3. 目标 TCP 是否真正到位？端点容差足以通过运动检查，未必足以夹住薄边。
-4. 自身手掌、手指、物体和整条路径有没有空间？先检查几何，不反复盲调姿态。
-5. 抬升后是否真的持物？物体是否滑动或绕夹爪转动？
-6. 是否误用了后端动作、状态字段、夹爪单位或 motion_context？
-7. 只有这些排查仍显示共享能力缺失时，才记录模块缺口并单独评估扩展；不要每次失败就新增抓取实现。
+1. Verify the target comes from a current image. Check for depth passing through a hollow target and verify units, pixels, and extrinsics.
+2. Identify the semantic grasp point and distinguish surface, cylinder center, edge, and tool grasp center.
+3. Check whether the measured TCP arrived within the task's grasp tolerance.
+4. Check clearance for the palm, fingers, object, and full path before changing posture.
+5. Inspect the lifted object for a failed grasp, slip, or rotation in the gripper.
+6. Check backend action names, state fields, gripper units, and `motion_context`.
+7. If these checks show a real shared capability gap, document it and evaluate the extension separately.

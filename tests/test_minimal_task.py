@@ -20,8 +20,8 @@ class MinimalTaskTests(unittest.TestCase):
                          "run/freeze.json", "run/summary.json", "run/REPORT.md"):
                 self.assertTrue((directory / name).is_file(), name)
             report = (directory / "run/REPORT.md").read_text(encoding="utf-8")
-            self.assertIn("最小示例任务", report)
-            self.assertIn("## 指标", report)
+            self.assertIn("Minimal example task", report)
+            self.assertIn("## Metrics", report)
 
     def test_inspection_rejects_evaluator_advancing_clock(self):
         platform = MockPlatform()

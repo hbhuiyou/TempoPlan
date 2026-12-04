@@ -7,29 +7,29 @@ from . import records
 
 DEFAULT_EVIDENCE = ("experiment.json", "freeze.json", "summary.json", "episodes/")
 DEFAULT_CATEGORY_LABELS = {
-    "time_limit": "达到任务时限仍未完成",
-    "task_evaluator": "原生任务判据未通过",
-    "visual_review": "终态视觉审核未通过",
-    "execution_error": "动作执行错误",
-    "infrastructure_before_start": "评价前基础设施失败",
-    "infrastructure_after_start": "评价后基础设施中断",
-    "evidence_archive": "证据归档失败",
-    "interrupted": "评价后中断",
-    "unclassified": "未分类失败",
+    "time_limit": "Task deadline exceeded",
+    "task_evaluator": "Native task criteria failed",
+    "visual_review": "Final visual review failed",
+    "execution_error": "Action execution error",
+    "infrastructure_before_start": "Infrastructure failure before evaluation",
+    "infrastructure_after_start": "Infrastructure failure after evaluation started",
+    "evidence_archive": "Evidence archive failure",
+    "interrupted": "Interruption after evaluation started",
+    "unclassified": "Unclassified failure",
 }
 
 
 def _duration(seconds):
     if seconds is None:
-        return "未测"
+        return "Not measured"
     total = int(round(seconds))
     hours, remainder = divmod(total, 3600)
     minutes, seconds = divmod(remainder, 60)
     if hours:
-        return f"{hours}小时{minutes}分{seconds:02d}秒"
+        return f"{hours} h {minutes} min {seconds:02d} s"
     if minutes:
-        return f"{minutes}分{seconds:02d}秒"
-    return f"{seconds}秒"
+        return f"{minutes} min {seconds:02d} s"
+    return f"{seconds} s"
 
 
 def _moment(epoch, tz):
@@ -44,7 +44,7 @@ def _moment_pair(epoch, tz):
     moment = datetime.fromtimestamp(epoch, tz=timezone.utc)
     if tz is None:
         return f"{moment:%Y-%m-%d %H:%M:%S} UTC"
-    return f"{_moment(epoch, tz)}；UTC {moment.isoformat()}"
+    return f"{_moment(epoch, tz)} (UTC {moment.isoformat()})"
 
 
 def _failure_rows(episodes, reason_labels, category_labels):
@@ -62,8 +62,8 @@ def _failure_rows(episodes, reason_labels, category_labels):
 
 def _failure_table(rows):
     if not rows:
-        return ["无。"]
-    return ["| 失败原因 | 数量 | 记录代码 |", "|---|---:|---|", *rows]
+        return ["None."]
+    return ["| Failure reason | Count | Record code |", "|---|---:|---|", *rows]
 
 
 def render_task_report(*, task_id, label, summary, episodes, definition=None,
@@ -90,60 +90,65 @@ def render_task_report(*, task_id, label, summary, episodes, definition=None,
     first_test_start = min((row["started_epoch"] for row in tests if "started_epoch" in row), default=None)
     evidence = tuple(evidence) or DEFAULT_EVIDENCE
 
-    complete = (f"完整{planned}轮。" if planned and scored == planned
-                else f"已完成 {scored}/{planned} 轮。" if planned else f"已完成 {scored} 轮。")
-    rate_text = (f"**{successes}/{scored} = {rate:.2%}（失败 {failures} 轮）**" if scored else "**未测**")
-    retry_row = f"| 启动失败 / 评价后中断 | {sum(row.get('failure_category') == 'infrastructure_before_start' for row in tests)} 次 / {len(interrupted)} 次"
+    completion = f"{scored}/{planned}" if planned else str(scored)
+    rate_text = f"**{successes}/{scored} = {rate:.2%}** ({failures} failed)" if scored else "**Not measured**"
+    before_start = sum(row.get("failure_category") == "infrastructure_before_start" for row in tests)
+    retry_row = f"| Startup failures / interruptions after evaluation started | {before_start} / {len(interrupted)}"
     after_start = sum(row.get("failure_category") == "infrastructure_after_start" for row in tests)
     if after_start:
-        retry_row += f"（另评价后基础设施失败 {after_start} 次）"
+        retry_row += f" (infrastructure failures after evaluation started: {after_start})"
     archive_failures = sum(row.get("failure_category") == "evidence_archive" for row in tests)
     if archive_failures:
-        retry_row += f"（另证据归档失败 {archive_failures} 次）"
-    retry_row += "；均不计分，需按声明上限重跑 |"
+        retry_row += f" (evidence archive failures: {archive_failures})"
+    retry_row += ". Unscored. Retry within the declared limit. |"
     sim = summary.get("test_sim_s")
-    sim_text = (f"{sim:.2f} 秒（{summary.get('test_sim_measured_attempts', 0)} 轮实测）"
-                if scored and isinstance(sim, (int, float)) else "未测")
+    sim_text = (f"{sim:.2f} s ({summary.get('test_sim_measured_attempts', 0)} measured episodes)"
+                if scored and isinstance(sim, (int, float)) else "Not measured")
     wall_text = (_duration(summary.get("test_wall_s"))
-                 if scored and isinstance(summary.get("test_wall_s"), (int, float)) else "未测")
+                 if scored and isinstance(summary.get("test_wall_s"), (int, float)) else "Not measured")
     calibration_text = (_duration(summary.get("calibration_wall_s"))
-                        if isinstance(summary.get("calibration_wall_s"), (int, float)) else "未测")
+                        if isinstance(summary.get("calibration_wall_s"), (int, float)) else "Not measured")
     interval = summary.get("confidence_interval_95")
     interval_text = (f"{interval[0]:.2%}–{interval[1]:.2%}"
-                     if isinstance(interval, (list, tuple)) and len(interval) == 2 else "未测")
-    lines = [f"# {title or label + '（`' + task_id + '`）— 任务台账'}", "", "## 结论", "",
-             f"{complete}成功率按原始评估汇总为 {rate_text}。"
-             f"开发记录为 **{summary.get('development_rounds', 0)} 回合、{_duration(summary.get('development_wall_s'))}**；"
-             "开发失败原因、测试失败原因、启动失败和中断均合并在本任务这一份记录中；"
-             "启动失败和评价后中断不计分，需按声明上限重跑。", "", "## 指标", "",
-             "| 项目 | 记录 |", "|---|---|",
-             f"| 开发回合 / 开发用时 | {summary.get('development_rounds', 0)} 回合 / {_duration(summary.get('development_wall_s'))} |",
-             f"| 开发开始 | {_moment_pair(start_epoch, tz) if start_epoch else '未测'} |",
-             f"| 首次成功 | {_moment_pair(first_success['finished_epoch'], tz) if first_success else '未测'}；"
-             f"开发至首次成功 {_duration(summary.get('first_success_wall_s'))} |",
-             f"| 测试批次首轮开始 | {_moment(first_test_start, tz) if first_test_start else '未测'} |",
-             f"| 测试结果 | {successes}/{scored} 成功 / 已评估；计划{planned}轮 |",
-             f"| 仿真物理时间 | {sim_text} |",
-             f"| 测试端到端墙钟 | {wall_text} |",
-             f"| 标定用时 | {calibration_text} |",
-             f"| Wilson 95% 区间 | {interval_text} |",
-             f"| Agent有效执行耗时 | {_duration(effective) if timed else '未测'}（逐轮 `evaluation_started_epoch` 至 `finished_epoch` 累加；不含环境启动等待） |",
+                     if isinstance(interval, (list, tuple)) and len(interval) == 2 else "Not measured")
+    heading = title or f"{label} (`{task_id}`) — Task report"
+    development_rounds = summary.get("development_rounds", 0)
+    development_time = _duration(summary.get("development_wall_s"))
+    first_success_time = _moment_pair(first_success["finished_epoch"], tz) if first_success else "Not measured"
+    lines = [f"# {heading}", "", "## Conclusion", "",
+             f"Completed {completion} formal episodes. Success rate under the original evaluation is {rate_text}. "
+             f"Development took **{development_rounds} episodes and {development_time}**. "
+             "Startup failures and interruptions after evaluation began are unscored and can be retried within the declared limit.",
+             "", "## Metrics", "",
+             "| Metric | Value |", "|---|---|",
+             f"| Development episodes / wall time | {development_rounds} / {development_time} |",
+             f"| Development start | {_moment_pair(start_epoch, tz) if start_epoch else 'Not measured'} |",
+             f"| First success | {first_success_time} |",
+             f"| Development time to first success | {_duration(summary.get('first_success_wall_s'))} |",
+             f"| First test attempt start | {_moment(first_test_start, tz) if first_test_start else 'Not measured'} |",
+             f"| Test result | {successes}/{scored} successful, {planned} planned |",
+             f"| Simulation time | {sim_text} |",
+             f"| End-to-end test wall time | {wall_text} |",
+             f"| Calibration time | {calibration_text} |",
+             f"| Wilson 95% interval | {interval_text} |",
+             f"| Agent execution time | {_duration(effective) if timed else 'Not measured'} |",
              retry_row,
-             f"| 证据 | {'；'.join('`' + str(path) + '`' for path in evidence)} |", "",
-             "## 测试失败原因与数量", ""]
+             f"| Evidence | {', '.join('`' + str(path) + '`' for path in evidence)} |", "",
+             "## Test failures by reason", ""]
     lines.extend(_failure_table(_failure_rows(
         [row for row in counted if not records.is_successful(row)], reason_labels, category_labels)))
     for heading, body in sections:
         lines.extend(["", f"## {heading}", "", body.strip()])
-    lines.extend(["", "## 开发阶段失败原因与数量", ""])
+    lines.extend(["", "## Development failures by reason", ""])
     lines.extend(_failure_table(_failure_rows(
         [row for row in developments if not records.is_successful(row)],
         reason_labels, category_labels)))
-    lines.extend(["", "## 用时口径", "",
-                  "“Agent有效执行耗时”按已完成评估回合逐轮累加 `finished_epoch − evaluation_started_epoch`，"
-                  "包含该回合实际执行与失败耗时，不含仿真环境启动等待或未完成/中断回合的等待时间。"
-                  "启动失败和评价后中断仅保留次数，不计入用时或成功率分母，需按声明的未计分重试上限重跑。"
-                  f"未满{planned}轮的任务仅报告已完成评估回合的合计，不外推总耗时。", ""])
+    lines.extend(["", "## Timing definitions", "",
+                  "Agent execution time sums `finished_epoch − evaluation_started_epoch` across scored episodes, "
+                  "including completed failures. It excludes simulator startup and time spent waiting on interrupted attempts. "
+                  "Startup failures and interruptions after evaluation started are counted separately and excluded from measured time "
+                  "and the success-rate denominator. Retry them within the declared unscored-attempt limit. "
+                  "Timing totals cover only completed evaluations.", ""])
     return "\n".join(lines)
 
 

@@ -1,64 +1,68 @@
-# 机器人任务 Agent 入口
+# Robot Task Agent Guide
 
-本项目在 Isaac Sim 中复用现有机器人模块，开发任务组合并评测不同 Agent。使用普通 Markdown 协议，不依赖某家模型的专属 skill 系统。
+This project reuses robot modules in Isaac Sim to develop task compositions and evaluate different Agents. The protocol uses ordinary Markdown and works across models.
 
-## 收到目标后的必读顺序
+## Required reading after receiving a task
 
-1. [任务开发指南](docs/agent_benchmark/START_HERE.md)：理解执行流程、目录和目前能运行的入口。
-2. [模块与参数手册](docs/agent_benchmark/MODULES.md)：查找目标需要的已有模块，确认坐标系、单位及后端兼容性。
-3. [Agent 对比评测协议](docs/agent_benchmark/EVALUATION.md)：在开始开发前建立独立实验记录。
-4. 根据任务再读相关源码和模块 README；案例经验来自当前 Agent 在本次独立实验中形成的记忆与记录。
+1. Read the [task development guide](docs/agent_benchmark/START_HERE.md) for the workflow, directories, and available entry points.
+2. Read the [module and parameter reference](docs/agent_benchmark/MODULES.md) for compatible modules, coordinate frames, and units.
+3. Read the [Agent evaluation protocol](docs/agent_benchmark/EVALUATION.md) and establish an independent experiment record before development.
+4. Read the task source and relevant module guides as needed. Use reference cases from the current Agent's own experiment.
 
-## 执行原则
+## Execution rules
 
-- 用户只给出目标，例如“完成抓试管任务”，也应按上述流程继续：查模块、建立计时记录、选用现有技能、开发任务组合、获得首次成功、冻结方案、进行预先声明的独立测试、汇报成功率。不要只交付计划。
-- 用户要求复现已提供的冻结代码时，直接准备独立测试批次并冻结当前代码，依据当前观测执行和评分。开发经验、失败分析和测试结果由复现者的 Agent 在本次运行中自行形成。
-- 优先复用现有模块。已有抓取能力时，理解并调整目标、距离、方向、速度和阶段组合；不要新写一套 `grasp`、IK、轨迹控制、相机反投影或夹爪驱动。
-- 可以在本次实验目录编写任务配置、任务适配器和薄运行入口。新底层能力确实缺失时，先记录缺口；若扩展会改变固定基线，应另开实验条件，不能悄悄混入 Agent 对比。
-- 调用前读取运行时 `capabilities`。旧 `MotionSkills` 与新 TCP 后端的动作协议不同，不得直接混用。
-- 仅进行仿真；`/root/Pipette`、已有发布版本及历史实验结果保持原样。新实验写入项目内独立目录。不得覆盖已有回合。
-- 目标点必须来自当前观测。控制策略不读取物体真值、评估器私有文件、布局偏移或历史绝对目标坐标来选择动作。
-- 必须实际查看图像，不能仅调用观察接口后声称完成了视觉判断。没有图像或工具能力时，记录所缺能力，不编造选点、成功或测试数据。
-- 闭爪不等于抓住，评估器短暂通过不等于放稳。抓取后抬升审图；放置后张爪、退出并检查稳定。最多两次真实抓取尝试，重试前重新定位；运动保护异常后结束回合，不清除失败标志。
-- 开发回合、正式测试回合、标定及纯检查分别计数。开发用时止于首次完整成功；测试另计。暂停、中断须有起止证据，不能将正常分析时间当作空挡删除。
-- 开发、重抓和正式测试统一使用仿真平台规定的任务原始时限；所有尝试共用该回合时限。没有做正式测试时，成功率写“未测”，不要用开发成功代替。
-- 参考案例采用 **90/10 决策优先级**。先从经任务评估和视觉证据确认、且与当前条件可比的成功回合形成主要判断，再用失败回合提醒风险、促使核验或微调。参数以当前观测为依据；危险征兆或运动保护一旦出现，立即处理。每个有效回合按原判据计分。
-- 各 Agent 的记忆与开发记录按实验隔离。默认只使用共同模块、公开接口、当前观测及自身本次实验的记录；作者和其他 Agent 的历史结果 JSON 仅在预先声明的历史案例条件中提供。
-- 首次完整成功后冻结源码、配置、模型、提示词和模块选择规则，整个正式批次使用同一版本。模型每轮根据当前观测填写允许在线计算的参数，并在冻结的模块范围内选择动作。测试使用预先声明的新布局和原任务时限，保留分母、未完成数和评估证据。
-- 用户暂停的是机器人开发时，文档整理和只读查询不构成恢复授权。当前文档工作不得触发仿真实验。
+- When the user gives a task objective, find modules, start timing, compose existing skills, develop to first success, freeze, run preregistered independent tests, and report measured results.
+- When reproducing a release, prepare an independent study using the released code. Each task first needs its own verified development success. The reproduction Agent generates development experience, failure analysis, and test results from its own observations.
+- Reuse existing modules. When grasping is already supported, adapt targets, distances, directions, speeds, and stages using existing grasp, IK, trajectory, RGB-D, and gripper functions.
+- Create task configuration, integration, or a thin entry point inside the independent experiment as needed. Record genuine gaps in low-level capabilities. Evaluate any change to the shared baseline under a separate condition.
+- Read runtime `capabilities` before calling actions. Use the protocol appropriate to the legacy `MotionSkills` or TCP backend.
+- Run only in simulation. Preserve `/root/Pipette`, released versions, and historical results. Use a separate project directory and fresh episode directories.
+- Derive targets from current observations. Keep object ground truth, evaluator-private files, layout offsets, and historical absolute coordinates out of action selection.
+- Actually inspect images before making visual judgments. Report missing images or tools and leave unexecuted results unmeasured.
+- After closing, lift and confirm the grasp visually. After placement, release, withdraw, and verify stability. Make at most two actual grasp attempts and relocalize before retrying. End the episode after motion protection and preserve the failure.
+- Count development, formal tests, calibration, and inspection separately. Development timing ends at first complete success. Record start and end evidence for pauses and interruptions and include normal analysis time.
+- Development, recovery, and formal testing share the platform's original task deadline per episode. Report formal testing as **Not measured** until it has been run.
+- Apply the **90/10 decision priority**. Base decisions on comparable verified successes, use failures to check risks, and choose actual parameters from current observations. Respond immediately to danger signs and motion protection. Score valid episodes against the original criteria.
+- Isolate each Agent's memory and development records. By default the Agent uses shared modules, public interfaces, current observations, and records from its own experiment. Access to author or other Agents' historical JSON requires a declared history condition.
+- After first complete success, freeze execution sources, configuration, model, operational prompts, and module selection rules. Use the same execution version throughout a formal batch. Select permitted online parameters and modules from current observations. Use declared new layouts and the original deadline, and preserve the denominator, incomplete count, and evidence.
+- Documentation edits and read-only queries do not resume a paused robot development task. Documentation work may proceed without starting simulation.
 
-适用于 DeepSeek 等不自动加载 `AGENTS.md` 的工具：将 [启动提示词](docs/agent_benchmark/PROMPT.md) 配置为固定项目指令，之后只输入任务目标。
+For DeepSeek or tools that do not automatically load `AGENTS.md`, configure the [startup prompt](docs/agent_benchmark/PROMPT.md) as persistent project instructions and then provide the task objective.
 
-## 测试前的成功记录门槛
+## First-success requirement before testing
 
-任何测试（正式测试、复现测试、批量验收）开始前，先校验目标实验目录是否有可核验的成功记录：`freeze.json` 记录了首次完整成功，且该回合的 `episode.json` 在原任务评估器、动作反馈、视觉证据和原任务时限上全部通过。**没有成功记录时不允许测试。**
+Before formal testing, reproduction testing, or batch acceptance, verify that the target experiment has a valid success record. `freeze.json` must identify the first complete success. The episode's `episode.json` must pass the original evaluator, action feedback, visual evidence, and original deadline checks. **A valid success record is required to test.**
 
-缺记录时先完成开发回合，并在动手前把路线、代价和已用预算告诉复现者，由复现者决定后再执行：
+Documentation-only revisions, including translations and edits to `AGENTS.md`, the README, and guides, may reuse the existing first success. The runner allows the live copies of these files to change. Executable code, task configuration, and operational prompts such as `PROMPT.md` remain frozen. The archived evidence is still verified before a task test.
 
-1. **冻结后开发**：不改发布代码，直接按开发流程跑到首次完整成功，再冻结进入测试。
-2. **边改边验**：在允许修改任务层代码时，改一版跑一版，直到取得首次完整成功；这些回合计为开发回合，改前的失败记录保留，不并入正式测试分母。
+`Experiment.run("test")` reads the development evaluator result, `events.jsonl` action feedback, visual review, and image hashes. It recomputes the score using the frozen original deadline. It refuses to start if `episode.json` or evidence is missing, evidence was replaced, an action failure remains unresolved, or recomputing the score fails. Startup failures, interruptions after evaluation starts, and evidence archival failures count toward neither the score nor measured time. Record retries separately and rerun within the declared `max_unscored_retries` limit, which defaults to 10.
 
-复现者未明确选择前，不得运行开发或测试命令，也不得用已有的测试回合冒充开发回合。缺记录时报告写“未测”，不得用开发成功、自评通过或其他分支、其他批次的历史成功率代替正式测试结果。
+If the record is missing, explain the available routes, costs, and budget already used before starting development. Let the person reproducing the task choose:
 
-本分支 `tasks prepare` 保存源码快照、模型条件和每任务一个 `dev_0` 布局。通过 [独立任务入口](tasks/README.md) 执行 `development`，在该任务自己的 `dev_0` 取得一次可核验的开发成功，再按该任务的 `freeze.json` 放行。未通过开发的任务记为未测。
+1. **Develop with the released code.** Follow the development workflow with the released code until the first complete success, then freeze and test.
+2. **Iterate and verify.** When task-layer changes are allowed, run each revision until the first complete success. Count those runs as development, retain earlier failures, and exclude them from the formal test denominator.
 
-## 如何使用 90/10
+Wait for an explicit choice before running development or task test commands. Use actual development episodes for first-success evidence. If the record is missing, report **Not measured** for formal testing. Development success, self-review, and results from other branches or batches cannot substitute for formal test results.
 
-正式测试的每个回合都要根据案例和当前观测做 90/10 决策反思，将结论用于动作选择，并在下发动作前写入当轮的决策记录。有 `reason` 字段时写入该字段。按本批已声明的参考范围和方式记录三项内容：
+`tasks prepare` saves the source snapshot, model conditions, and one `dev_0` layout per task. Use the [independent task entry point](tasks/README.md) for `development`. Each task needs its own verified development success and `freeze.json`. A task without that record is **Not measured**.
 
-1. **成功经验**。优先参考经任务评估和视觉证据确认的可比成功回合，记录回合 ID 及本轮采用的方法。
-2. **失败风险**。参考相关失败回合，记录回合 ID、需要核验的风险，以及本轮做了什么检查或调整。
-3. **当轮依据**。说明实际看到的图像、深度或机器人状态如何决定本轮的目标、动作顺序、模块或参数。
+## Applying the 90/10 decision priority
 
-缺少可比成功或相关失败案例时，如实记录缺少哪类案例，继续依据当轮观测判断。
+In each formal episode, use the reference cases and current observations to inform action selection. Record the rationale before issuing actions. Use the `reason` field when available. Record all three points within the reference scope and mode declared for the batch:
 
-90/10 由 Agent 在分析经验时采用。控制代码、动作采样、轨迹融合和评分均使用各自声明的实际规则。
+1. **Successful approaches.** Prioritize comparable episodes confirmed by the task evaluator and visual evidence. Record their IDs and the approach used in this episode.
+2. **Failure risks.** Record the relevant failure episode IDs, the risks to verify, and the checks or adjustments made in this episode.
+3. **Current evidence.** Explain how the images, depth measurements, or robot state actually observed determined the target, action order, modules, or parameters.
 
-### 正式测试的逐轮反思与反馈
+If comparable successes or relevant failures are unavailable, record what is missing and decide from the current observation.
 
-- **回合结束后复盘**。每轮结束后、启动下一轮前，对照动作前的预期与本轮图像、动作反馈和原评估器结果。指出哪些判断得到证实、哪些需要修正，以及证据支持的成功因素或失败原因。原因尚不确定时，写明需要补做的核验。每轮都要留下可供后续回合使用的做法、修正或核验项，并标注适用条件；最后一轮也要复盘。
-- **下一轮应用复盘结论**。在参考范围允许时，下发首个动作前回看前序回合的复盘，引用相关回合 ID，结合本轮实际观测判断是否适用，并记录具体执行的核验、沿用的方法或调整的动作和参数。保留原做法时，说明核验结果或当前证据如何支持该决定。例如前轮图像和深度提示下降过深，本轮先核验目标表面深度，再根据有效读数确定下降量。
-- **测试前声明反馈方式**。要求利用本批已完成回合的反馈改进后续动作时，采用 `rolling_completed`，并预先声明可引用的范围及允许在线调整的内容。`frozen_reference` 用于固定参考下的独立泛化；每轮仍须复盘，后续动作依据测试前的固定参考与本轮观测。所有在线调整均须遵守冻结的源码、配置、模型、提示词、模块选择规则及原任务时限。
-- **核对反思是否落实**。报告前检查每轮是否有基于证据的复盘，以及滚动反馈批次的后续决策是否说明采用或不采用相关结论的理由。只有日志、案例 ID 或风险条目而缺少分析或应用依据时，标记对应回合的反思要求未完成，保留原回合评分，不报告已完成滚动反馈。需要复验时另建批次，保留原始记录。
+The Agent applies 90/10 when reviewing experience. Control code, action sampling, trajectory blending, and scoring follow their own declared rules.
 
-测试得分依照原评估器、视觉证据和时限逐回合计算。案例里的坐标、速度和成功率各自保留原始含义，避免将它们做 90/10 加权平均、固定抽样或机械复制。可参考案例的范围和更新方式在批次开始前声明。详细流程见 [决策优先级说明](docs/agent_benchmark/EVALUATION.md#10-案例参考与正式测试决策)。
+### Per-episode reflection and feedback in formal tests
+
+- **Review each finished episode.** Before starting the next episode, compare the expectations recorded before acting with the actual images, action feedback, and original evaluator result. Identify which judgments held up, which need revision, and what the evidence says about success or failure. If the cause is uncertain, record what to verify. Leave an approach, adjustment, or check for later episodes and state when it applies. Review the final episode as well.
+- **Apply relevant findings in the next episode.** When the reference scope allows it, review earlier reflections before issuing the first action. Cite relevant episode IDs, assess whether their findings apply to the current observation, and record the checks, reused approaches, or changes to actions and parameters. If retaining an approach, explain what current evidence or checks support it. For example, if earlier images and depth suggested an excessive descent, verify the current target surface depth and set the descent from the valid reading.
+- **Declare the feedback mode before testing.** Use `rolling_completed` when feedback from completed episodes in the batch should inform subsequent actions. Declare which episodes may be cited and what can be adjusted during the run. Use `frozen_reference` to measure independent generalization against a fixed reference set. Each episode still requires reflection, and subsequent actions use the fixed pre-test references and current observations. All adjustments must follow the frozen code, configuration, model, operational prompt, module selection rules, and original task deadline.
+- **Verify that reflections were applied.** Before reporting, check that every episode has an evidence-based reflection. In a rolling feedback batch, also verify that subsequent decisions explain why relevant findings were applied or set aside. Logs, case IDs, and risk lists alone are insufficient. Mark incomplete reflections, keep the original scores, and report the feedback requirement as incomplete. To repeat verification, create a new batch and retain the original records.
+
+Score each test episode against the original evaluator, visual evidence, and deadline. Keep case coordinates, speeds, and success rates in their original context. Avoid 90/10 weighted averages, fixed sampling ratios, or copying parameters verbatim. Declare the scope of reference cases and how it may change before the batch begins. See the [decision priority guide](docs/agent_benchmark/EVALUATION.md#10-reference-cases-and-formal-test-decisions).

@@ -18,6 +18,7 @@ from . import records
 from .adapter import EpisodeAdapter, InfrastructureError
 from .dual_session import DualRobotSession
 from .evaluation import score_episode, wilson_interval
+from .frozen_sources import is_documentation, verify_frozen_sources
 from .io import json_default, sha256, write_json
 from .preflight import check_task_deadline, validate_evaluator
 from .qualification import verify_qualification
@@ -121,7 +122,9 @@ class Experiment:
     def create(cls, directory, project_root, spec, *, source_files, qualification):
         directory = Path(directory)
         root = Path(project_root).resolve(strict=True)
-        files = sorted({cls._inside(root, name).relative_to(root).as_posix() for name in source_files})
+        paths = {(root / name).resolve() for name in source_files}
+        files = sorted(cls._inside(root, path).relative_to(root).as_posix()
+                       for path in paths if not is_documentation(path))
         if not files:
             raise ValueError("Declare the files to freeze, including platform and task configuration")
         if isinstance(qualification, dict):
@@ -182,7 +185,7 @@ class Experiment:
 
     def _sources(self, definition):
         qualification = definition["qualification"]
-        paths = list(definition["source_files"])
+        paths = [name for name in definition["source_files"] if not is_documentation(name)]
         for name in qualification.values() if isinstance(qualification, dict) else (qualification,):
             path = self._inside(self.root, name)
             paths.extend((path, path.parent / "probes.json"))
@@ -280,12 +283,14 @@ class Experiment:
         current = self._sources(definition)
         if definition_digest is None:
             definition_digest = sha256(self.directory / "experiment.json")
-        if (frozen["definition_sha256"] != definition_digest or
-                frozen["sources"] != current):
+        if frozen["definition_sha256"] != definition_digest:
             raise ValueError("Frozen experiment conditions or files changed")
-        for name, digest in frozen["sources"].items():
-            if sha256(self._inside(self.directory / "source_snapshot", name)) != digest:
-                raise ValueError(f"Frozen source snapshot changed: {name}")
+        verify_frozen_sources(
+            sources=frozen["sources"], current=current,
+            snapshot_file=lambda name: self._inside(self.directory / "source_snapshot", name),
+            live_file=lambda name: self._inside(self.root, name),
+            error="Frozen experiment conditions or files changed",
+        )
         return frozen, current
 
     def success_record(self):

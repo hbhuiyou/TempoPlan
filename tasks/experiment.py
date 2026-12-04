@@ -12,6 +12,7 @@ from platform_adapter.cap.equipment import ROOT, add_pipette, inside
 from platform_adapter.cross_robot.qualification import runtime_sources
 from robot_base import records
 from robot_base.experiment import Experiment, ExperimentSpec
+from robot_base.frozen_sources import is_documentation, verify_frozen_sources
 from robot_base.io import sha256, write_json
 from robot_base.report import write_task_report
 
@@ -30,12 +31,10 @@ def frozen_files():
     directories = ('platform_adapter', 'robot_base', 'tasks')
     paths = [path for directory in directories for path in (ROOT / directory).rglob('*.py')]
     paths.extend(ROOT / name for name in (
-        'platform_adapter/config/cross_robot_tools/franka_panda.json', 'AGENTS.md', 'README.md',
-        'platform_adapter/README.md',
-        'docs/agent_benchmark/PROMPT.md', 'docs/agent_benchmark/START_HERE.md',
-        'docs/agent_benchmark/MODULES.md', 'docs/agent_benchmark/EVALUATION.md',
+        'platform_adapter/config/cross_robot_tools/franka_panda.json',
+        'docs/agent_benchmark/PROMPT.md',
     ))
-    paths.extend((ROOT / 'tasks').rglob('*.md'))
+    paths.extend(path for path in (ROOT / 'tasks').rglob('*.md') if not is_documentation(path))
     return sorted(paths)
 
 
@@ -133,11 +132,28 @@ def prepare(directory, model, qualification=None):
         task_status(Experiment(directory / item['task'], ROOT), item['task'], item['label'], publish=True)
 
 
+def _verify_prepared_sources(directory, manifest, root):
+    qualifications = {
+        Path(path).relative_to(root).as_posix()
+        for definition in manifest['definitions'].values()
+        if (path := definition['qualification']) is not None
+    }
+    current = {
+        name: sha256(Experiment._inside(root, name))
+        for name in manifest['sources']
+        if name in qualifications or not is_documentation(name)
+    }
+    verify_frozen_sources(
+        sources=manifest['sources'], current=current,
+        snapshot_file=lambda name: Experiment._inside(directory / 'source_snapshot', name),
+        live_file=lambda name: Experiment._inside(root, name),
+        error='Prepared source changed',
+    )
+
+
 def verify_preparation(directory):
     manifest = read_json(directory / 'prepared.json')
-    for name, digest in manifest['sources'].items():
-        if sha256(ROOT / name) != digest or sha256(directory / 'source_snapshot' / name) != digest:
-            raise ValueError(f'Prepared source changed: {name}')
+    _verify_prepared_sources(directory, manifest, ROOT)
     if sha256(directory / 'layouts.json') != manifest['layouts_sha256']:
         raise ValueError('Prepared layouts changed')
     return manifest

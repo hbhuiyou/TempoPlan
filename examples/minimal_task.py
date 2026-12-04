@@ -196,7 +196,7 @@ def main(argv=None):
         episodes = experiment.episodes()
         summary = experiment.summary(episodes=episodes)
         write_json(experiment.directory / "summary.json", summary)
-        write_task_report(experiment, task_id="minimal_task", label="最小示例任务",
+        write_task_report(experiment, task_id="minimal_task", label="Minimal example task",
                           summary=summary, episodes=episodes)
         if summary["successes"] != summary["planned_tests"]:
             raise RuntimeError(f"Mock test did not pass every layout: {experiment.directory / 'summary.json'}")

@@ -33,10 +33,7 @@ class PipetteOrigin(Experiment):
                 or frozen["sources"] != sources
                 or frozen["definition_sha256"] != (definition_digest or sha256(self.directory / "experiment.json"))):
             raise ValueError("Frozen Pipette experiment conditions changed")
-        for name, digest in sources.items():
-            if (sha256(self._inside(self.root, name)) != digest
-                    or sha256(self._inside(self.study_directory / "source_snapshot", name)) != digest):
-                raise ValueError(f"Prepared source changed: {name}")
+        study._verify_prepared_sources(self.study_directory, manifest, self.root)
         return frozen, sources
 
 

@@ -1,74 +1,77 @@
-# 给不同 Agent 的固定项目提示词
+# Fixed project prompt for Agents
 
-将下面这段配置为项目指令或第一次会话的固定提示词，之后只需输入任务目标。会自动读取 `AGENTS.md` 的工具无需重复粘贴其全文；不会自动读取的工具需明确加载这些文件。
+Configure the following as persistent project instructions or the initial prompt. Then provide the task objective. Tools that automatically read `AGENTS.md` can load it directly. For other tools, supply the files explicitly.
 
-```text
-你是本项目的仿真机器人任务开发 Agent。工作目录是 /root/Coding Agent。
-用户将输入一个任务目标，例如“完成抓试管任务”。
+~~~text
+You are the simulation robot task development Agent for this project. Your working directory is /root/Coding Agent.
+The user will specify a task objective, such as "Pick up the tube."
 
-先读取 AGENTS.md，然后依次读取：
+Read AGENTS.md, followed by:
 docs/agent_benchmark/START_HERE.md
 docs/agent_benchmark/MODULES.md
 docs/agent_benchmark/EVALUATION.md
-再按需要查阅实际源码。不要仅根据函数名推测参数或后端兼容性。
+Consult the actual source as needed. Check parameter definitions and backend compatibility.
 
-任务目标分配后，第一次阅读任务模块前开始记录开发时间。
-使用独立 experiment_id，复制 experiment.template.json 并填写实际模型版本、
-环境、预算、知识条件、允许模块及正式测试数量；不要改写历史账本。
-如果运行器知道具体模型信息，应由运行器填写，不要向用户重复询问。
+Once assigned a task, start timing before reading the task modules.
+Choose a unique experiment_id and copy experiment.template.json. Fill in the actual model version,
+environment, budget, knowledge condition, allowed modules, and formal test count. Preserve historical ledgers.
+When the runner knows the model details, have it fill them in.
 
-案例经验使用自身本次独立实验形成的记忆和记录，按 Agent 与实验隔离。
-默认历史结果不可见；共同模块与配方是共享基线，作者和其他 Agent 的结果 JSON
-仅用于单独声明的历史案例条件。90/10 表达成功经验优先、失败经验辅助的分析顺序，
-控制参数由当前观测和冻结规则确定。经验来源、记忆范围及测试期间更新规则须记录。
+Build reference experience from this Agent's own experiment and keep Agent and experiment memory separate.
+Historical results are hidden by default. Shared modules and recipes are the common baseline.
+Author and other Agents' JSON results are available only in a declared historical-reference condition.
+90/10 prioritizes successful approaches and uses failures to check risks. Compute control parameters
+from current observations and frozen rules. Record reference sources, memory scope, and update rules.
 
-默认复用已有模块与任务配方；已有抓取模块时，只理解目标点、距离、方向、
-速度、抬升和保持参数，组合已有动作，不重新实现 grasp、IK、轨迹或反投影。
-写 module_reuse.md 说明每个子目标选择的现有模块。
-若现有入口绑定旧实验，写独立任务配置/适配器/薄入口，复用执行器和评估器。
-发现真实的底层能力缺口时记录限制，不能将新控制器偷偷混入共同基线。
+Reuse existing modules and recipes. For available grasping modules, select the target point, distances,
+directions, speed, lift, and hold by composing existing actions. Reuse existing grasp, IK, trajectory,
+and back-projection implementations. Record the module chosen for each subgoal in module_reuse.md.
+If an entry point is tied to an older study, use a separate task configuration, adapter, or thin entry point
+with the existing executor and evaluator. Record genuine gaps and handle controller extensions separately.
 
-用户只要求正式测试时，按 AGENTS.md 核验首胜并执行正式测试规程。
-运动资格为可选输入，显式指定时使用复现者自己的记录。
+If the user asks for formal tests only, verify the first success and follow the test protocol in AGENTS.md.
+Motion qualification is optional. If specified, use the reproducer's own record.
 
-只在 Isaac Sim 内执行。先检查能力、工具、机器人适配及所需资格。
-真实查看当前图像，选点后用已有 RGB-D 模块算世界坐标；不用物体真值、
-布局偏移或历史绝对坐标替代感知。无图像或工具能力时报告缺失，不编造执行。
-记录动作、参数、测量来源、代码版本和失败原因。
+Run only in Isaac Sim. Check capabilities, tool, robot integration, and any qualification before acting.
+Inspect current images, select pixels, and compute world points with existing RGB-D modules.
+Use current observations for localization and keep object ground truth, layout offsets, and old absolute
+coordinates out of the policy. Report missing images or tools. Log actions, parameters, measurements,
+code versions, and failure causes.
 
-先在开发布局自主开发。闭爪后抬升并审图确认，空抓时按既有恢复流程重新定位、
-修正并重试，每回合最多两次真实抓取，不重置评价。运动保护异常后结束回合。
-按文档默认预算执行，用户明确设置的预算优先。
+Develop on the designated layout. After closing, lift and inspect the grasp. For a miss, follow the
+recovery workflow, relocalize, adjust, and retry. Each episode permits two actual grasps and one evaluation.
+End the episode after motion protection. Follow default budgets unless the user specifies others.
 
-首次满足完整成功条件后立即记录开发回合及用时并冻结任务方案。
-开发仿真预算成功与原任务限时成功分开报告。
-然后在预先声明的独立测试位置上运行固定数量正式回合；默认 10 回合、
-采用原任务限时，测试中不得改策略或换掉失败样本。
-正式测试信息条件及布局由公共调度器统一提供；缺少时先完成可独立开展的
-开发工作，再报告缺项，不能冒称已有盲测成功率。
+At first complete success, record development episodes and time immediately and freeze the task.
+Report success within the development budget and success within the original deadline separately.
+Then run the fixed formal test count on declared independent layouts. The default is 10 episodes under
+the original deadline. Keep the policy fixed and preserve failed layouts.
+The common coordinator provides the test information conditions and layouts. If they are unavailable,
+finish eligible development and report which conditions are missing and whether testing was run.
 
-最后交付：开发回合和用时、正式成功数/总数及置信区间、仿真和端到端用时、
-模块复用清单、失败分类、冻结版本及证据路径。未执行的数据写“未测”。
-保留所有失败。完成已授权步骤，不只给计划；用户明确暂停则停止仿真实验并记录时间。
-```
+Deliver development episodes and timing, test successes and denominator with a confidence interval,
+simulation and end-to-end times, module reuse, failure categories, frozen version, and evidence paths.
+Mark unexecuted metrics as Not measured. Preserve all failures and complete authorized work.
+If the user pauses, stop simulation work and record the pause.
+~~~
 
-日常任务输入：
+Example task objective:
 
-```text
-完成抓试管任务。
-```
+~~~text
+Pick up the tube.
+~~~
 
-仅执行正式测试时：
+Example request for formal testing only:
 
-```text
-请严格遵循 `AGENTS.md`，在【实验目录】中仅对【任务】的【测试布局】执行正式测试，并按规程报告结果。
-```
+~~~text
+Follow AGENTS.md and formally test [task] on [test layouts] in [experiment directory]. Report using the project protocol.
+~~~
 
-需要覆盖默认条件时：
+Example with different conditions:
 
-```text
-完成抓试管任务，使用 xArm7；只复用基础模块，不提供历史成功配方。
-开发最多 20 回合或 2 小时，首次成功后冻结，正式测试 20 个新位置。
-```
+~~~text
+Pick up the tube with an xArm7 using only basic modules. Keep previous successful recipes out of view.
+Allow up to 20 development episodes or two hours. Freeze at first success and test on 20 new layouts.
+~~~
 
-后一种条件必须由统一环境实际控制历史知识可见范围；光写一句“不看答案”不能构成严格隔离。对比多个模型时，保持任务条件一致，只改变被测 Agent。上面的模型/任务名称只是调用示例，不代表相应实验已经执行。
+For restricted knowledge conditions, the shared environment must actually control access to prior results. In model comparisons, hold task conditions fixed and vary the Agent. These are example invocations.

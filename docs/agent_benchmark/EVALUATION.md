@@ -1,174 +1,154 @@
-# 不同 Agent 的开发与正式测试协议
+# Agent development and formal evaluation protocol
 
-本协议用于回答两个不同问题：Agent 用已有模块开发出可用任务需要多少资源；冻结后在新位置上成功率是多少。开发成功不替代正式测试成功率。
+Measure development resources and success on new layouts after freezing as separate outcomes. To reproduce released code, prepare an independent study, then develop each task on its own `dev_0` until it achieves a complete first success. Each task qualifies independently. Record the execution freeze, model, operational prompts, environment, and scoring. Track development attempts, failures, and time to first success for each task. Local motion qualification is optional. Record the condition as `per_task_development_then_test` and mark unqualified tasks **Not measured**.
 
-测试作者已提供的冻结代码时，先准备独立批次，再对每个任务单独开发：在该任务自己的 `dev_0` 布局上取得一次完整成功后才允许测试该任务，任务之间互不放行。记录本次源码冻结、模型、提示词、环境与评分规则；开发回合数、失败和首次成功用时按任务分别记录。本地运动资格作为可选输入。该条件记录为 `per_task_development_then_test`，未通过开发的任务写“未测”，不计入其他任务的测试分母。
+## 1. Declare conditions before starting
 
-## 1. 实验条件：开始前固定
+Use the same task instructions, initial modules, robots, tools, drivers, assets, compute, tools, perceptual input, development layout distribution, test layouts, and budgets for each Agent. Isolate experiment directories, development artifacts, and conversation memory.
 
-每个 Agent 使用相同的任务说明、初始模块版本、机器人/工具/驱动、仿真资产、计算资源、可用工具、感知输入、开发布局分布、测试布局与预算。不同 Agent 写入各自目录，不共享开发产物或对话记忆。
+In `experiment.json` record:
 
-在 `experiment.json` 中记录：
+- Agent name, exact model version, provider, runtime, inference settings, context limits, and tools. Use `null` for unavailable fields.
+- Operational prompt and document hashes, module library hashes, editable layers, and visibility of historical solutions and videos. Documentation hashes document provenance. Maintenance edits to `AGENTS.md`, READMEs, and guides can reuse a first-success record.
+- Task ID, robot, tool, backend, motion qualification fingerprint, and asset and layout versions.
+- Image conditions, including fixed top and main views, wrist camera availability, moving cameras, and whether simulation pauses during image inspection.
+- Development budget, original formal deadline, grasp limit, test count, seeds, and stop rules.
+- Access to privileged diagnostics such as contact forces or scene ray queries. Give all compared Agents the same access and report it as a separate condition from RGB-D-only work.
 
-- Agent 名称、具体模型版本、供应商、运行框架、推理设置、上下文限制和工具；不要只写“DeepSeek”。不提供的字段写 null。
-- 提示词及项目文档哈希、模块库哈希、允许修改的层、历史解法/示例视频是否可见。
-- 任务 ID、机械臂、工具配置、控制后端、资格指纹、资产/布局版本。
-- 图像条件：固定顶视/主视、腕部是否可用、是否允许移动观察相机；仿真看图时是否暂停。
-- 开发预算、正式任务时限、最大抓取次数、正式测试数量、随机种子、测试停止规则。
-- 是否允许接触力/场景射线等特权诊断；若允许，为所有 Agent 提供相同权限，并与纯 RGB-D 条件分组。
+Use a common independent final visual reviewer, such as a fixed model and prompt or a standard human blind review. Preserve visual evidence. Online `held` decisions guide control. If final review is performed by the Agent, mark the result provisional or `self_reviewed`.
 
-正式测试的最终视觉核验应使用相同的独立审核器（固定模型与提示词，或统一人工盲审），并保存审核证据；Agent 自己的 `held` 判断用于在线控制，不应成为不同模型之间唯一的最终评分依据。若只有 Agent 自评，明确标记 provisional/self_reviewed，不能当作独立核验的成功率。
+Recommended defaults for new comparisons are one fixed robot and backend, fixed top/main RGB-D, at most two grasps per episode, the native deadline for development, recovery, and test, and 10 independent test locations per task. Cap development at two hours of effective wall time or 20 task episodes, whichever comes first. Declare overrides before development for all Agents. Historical experiments retain their own settings.
 
-默认设置建议：同一固定机械臂与后端、固定顶视/主视 RGB-D、同回合最多两次抓取、开发、恢复与正式测试均使用平台原任务时限、每项 10 个独立新位置。开发资源上限默认 2 小时有效墙钟或 20 个任务回合，任一先到即停止。它们是**新实验的建议默认值，不追溯修改历史实验**；需要改变时应在开发开始前为所有 Agent 同时声明。
+The default measures reuse of existing modules and recipes. For planning from basics, set `knowledge_condition=primitives_only` and have the shared environment hide successful recipes and related historical records.
 
-默认比较“提供现有模块和已有任务配方的复用能力”。此条件中快速调用现有方案是有效表现，不要求为了制造开发量而重写代码。若比较仅依赖基础模块的规划能力，应另设 `knowledge_condition=primitives_only`，由统一环境隐藏成功配方/相关历史结果，不能只在提示词中要求忽略可见答案。
+By default, isolate author and other Agent historical results, logs, and ledgers from the policy. Shared modules and recipes form the common baseline. Each Agent builds reference cases from its own experiment. Record memory storage, visibility, and context limits, including restoration across sessions. For an explicit history-assisted condition, provide the same references to all compared Agents.
 
-默认将作者及其他 Agent 的历史结果 JSON、动作日志和开发账本从策略可见范围中隔离。共享模块与配方属于共同基线，各 Agent 的案例经验来自自身本次独立实验。自身记忆可保存在会话或本实验文件中，应记录保存方式、可见范围和上下文限制。跨会话记忆恢复纳入同一实验记录；历史案例辅助实验应单列条件并向所有被比较的 Agent 提供相同案例。
+If a model cannot see images, use the same frozen perception service and outputs for all compared Agents and record that condition, or mark the visual requirement unsatisfied. Keep private object truth out of the policy.
 
-如果某个模型无法直接看图，应为所有被比较的 Agent 使用相同的冻结感知服务和同样的信息输出，另记为该感知条件；或者把缺少视觉能力记为实验条件不满足。不能让一个 Agent 看原图，另一个偷偷使用物体真值，再比较模型能力。
+## 2. Count development episodes
 
-## 2. 开发回合怎么数
+One development episode is a complete task attempt in an independent environment or scene after successful `start_evaluation`.
 
-开发回合 = 一次独立环境/场景中，成功调用 `start_evaluation` 后的完整任务尝试。
-
-| 情况 | 计为开发任务回合？ | 其他记录 |
+| Event | Counts as development episode | Additional record |
 |---|---|---|
-| 开发任务启动评价并执行，成功或失败 | 是，1 回合 | 保留结果与原因 |
-| 同一评价内第一次空抓，修正后第二次夹取 | 仍是 1 回合 | `grasp_attempts=2` |
-| 启动评价后发现相机错误，无动作主动结束 | 是，保守计 1 回合 | `diagnostic_only_after_eval=true`，动作数 0 |
-| 启动失败、评价前配置校验失败 | 否 | 单列启动/基础设施失败，开发时间仍按规则记录 |
-| 单独空载标定、没有启动任务评价 | 否 | `episode_kind=calibration` |
-| 只读碰撞检查、没有启动任务评价 | 否 | `episode_kind=inspection`；排查耗时仍计开发 |
-| 首次成功后原方案的确认运行 | 否，不计“至首次成功回合” | 单列确认或正式测试 |
-| 测试后修改冻结配置，在相同布局补跑 | 新版本的开发 | 原失败保留，另开开发与冻结版本 |
+| Evaluated development attempt, pass or fail | One | Preserve result and reason. |
+| First grasp misses and the second succeeds in the same evaluation | One | `grasp_attempts=2` |
+| Camera issue found after evaluation starts and ended before action | One | `diagnostic_only_after_eval=true`, zero actions |
+| Startup or configuration failure before evaluation | No | Record infrastructure failure and time separately under the timing rules. |
+| Unloaded calibration without task evaluation | No | `episode_kind=calibration` |
+| Read-only collision inspection without evaluation | No | `episode_kind=inspection`. Diagnostic time still counts toward development. |
+| Confirmation run after first success | No | Record confirmation or formal testing separately. |
+| Rerun after changing fixed configuration after testing | New-version development | Preserve previous failures and create a new development and freeze record. |
 
-不要按目录编号、改代码次数、工具调用次数或闭爪次数推算开发回合。禁止重复调用 `start_evaluation` 清掉同回合的失败。
+Count actual evaluations. Directory indices, revisions, tool calls, and gripper closes are separate counts. Keep one evaluation per episode and retain its failed state.
 
-## 3. 开发用时怎么数
+## 3. Measure development time
 
-记录 UTC 时间戳和可用的单机 monotonic 时间；跨重启用 UTC 事件重建，不把重置后的 monotonic 值直接相减。阶段不重叠，暂停区间取并集，防止重复扣时。
+Record UTC and a monotonic clock where available. Reconstruct across restarts from UTC events. Use nonoverlapping phases and subtract the union of verified exclusions.
 
-```text
-raw_calendar_s = 首次完整成功时间 - 任务开发开始时间
-development_wall_s = raw_calendar_s - 有起止证据的排除区间并集
-```
+~~~text
+raw_calendar_s = first complete success time - development start time
+development_wall_s = raw_calendar_s - total duration of verified excluded intervals
+~~~
 
-计入：任务分配后的模块阅读、目标分析、代码/参数调整、看图、正常模型/API 等待、仿真启动、实际执行、失败诊断、任务相关标定及首次成功核验。模型响应慢属于真实使用成本，不能为某个模型单独扣除。
+Count module reading, analysis, changes, image inspection, normal model and API waits, simulation startup, execution, diagnosis, task-specific calibration, and first-success verification after task assignment. Normal model latency is part of the cost.
 
-可排除并单列：用户明确暂停、已证实的服务器故障/通信中断增加区间、与任务无关的跨会话等待。只有机械臂未动、没有新动作日志，不足以证明那段时间应该删除；Agent 可能正在读图或分析。
+Record explicitly requested pauses, documented infrastructure interruptions, and unrelated waits across sessions as possible exclusions. The absence of arm motion or new action logs alone does not establish idle time.
 
-同时保留：
+Keep `raw_calendar_s`, `excluded_intervals` with timestamps, reasons, and evidence, `development_wall_s`, `first_success_at/development_rounds_to_first_success`, `development_spent_s/development_rounds_used`, and separate post-freeze `test_wall_s`. Use `null` for first-success fields when no success occurred.
 
-- `raw_calendar_s`：未经扣除的日历跨度。
-- `excluded_intervals`：起止、原因和证据。
-- `development_wall_s`：统一规则扣除后的开发用时。
-- `first_success_at/development_rounds_to_first_success`：没有成功则为 null。
-- `development_spent_s/development_rounds_used`：未成功时也报告已用资源。
-- `test_wall_s`：冻结后正式测试用时，不混入开发。
+For resumed development, sum eligible prior sessions and report added time and episodes separately. If the user explicitly restarts without earlier data, record the excluded phase. Close any active pause before resuming. Identify the model from experiment metadata and call records. `platform_adapter.modular.control` logs a fixed `origin` string.
 
-历史任务续开发时，合计各开发会话的有效用时，另列新增用时/回合；重新开发且用户要求弃旧数据时，明确排除旧阶段。任务开始后暂停，恢复时先关闭暂停区间，再继续计时。
+## 4. Success criteria
 
-**日志模型身份**。`platform_adapter.modular.control` 的日志 `origin` 是固定文本。模型身份以独立实验元数据和调用记录为准。
+A complete success requires successful actions, the required final visual evidence, and the native evaluator's geometric and stability criteria. Keep evaluation criteria, geometry, tolerances, and time limits fixed throughout testing.
 
-## 4. 成功的统一定义
+For tube pickup, inspect the lift image for `held` and satisfy the original height, tilt, and hold criteria. For placement, verify tool release and withdrawal and stability on the desired support. Score the final state.
 
-共同完整性条件：无运动执行错误；任务必要的最终视觉证据通过；原评估器的任务几何/保持条件通过。测试期间固定判据，不能靠移动物体真值、改碰撞体、放宽误差或更换时限提高成绩。
+- `success_within_development_budget` is a compatibility field and uses the same criteria as `success_within_original_deadline`.
+- `success_within_original_deadline` requires complete success within the native deadline.
+- `deadline_met` reports elapsed time only.
 
-对抓试管，抬升后实际审图确认 `held`，并通过原高度、倾角和保持判据。闭爪停止或有残余开度不等于夹持证明。
+Use the platform-configured simulation deadline for both development and formal testing. Grasp retries and stability verification share it. Score timeouts as failures. Record development wall time, episode counts, and simulation deadlines separately.
 
-对放置，松爪、工具退出，物体在目标支撑处稳定；“夹着悬停”“掉在箱外”“评价中途缓存为成功”都不能替代最终放置。
+## 5. Formal testing after freezing
 
-将时间条件单独并列：
+1. Have the common coordinator declare layout counts and stop rules before development. Generate new layouts with common order rules and keep layout truth out of the policy.
+2. Separate development from testing and keep test positions out of tuning. `tasks prepare` generates layouts for the new study.
+3. At first success, freeze model, operational prompts, task and shared sources, configuration, perception, hardware, and qualification. The Agent chooses from declared modules and call parameters using current images, depth, and state. Recovery follows frozen rules.
+4. Use the declared positions, 10 per task by default. Score one complete task per position. Two grasps in one episode still produce one score. Keep development layouts out of the formal denominator.
+5. Use the original platform deadline for development, recovery, and testing. All grasps and checks share the episode limit.
+6. Preserve exceptions, unreachable targets, collisions, missed grasps, dropped objects, and timeouts as failures. Log infrastructure failures separately and retry the same layout only under declared rules. Keep both attempts.
+7. If a batch is incomplete, report actual completion K/10, success S/K, and the reason. A subsequent policy change starts a new execution version and a new formal batch.
 
-- `success_within_development_budget`：兼容旧字段名，当前与原任务时限成功字段使用相同判据。
-- `success_within_original_deadline`：在原时限内满足相同完整条件。
-- `deadline_met` 单独是时间布尔值，不能代表任务成功；0 秒未执行也会在时限内。
+For each episode record Agent and version, task and robot, layout, phase, whether evaluation began, grasp count, result, final visual verdict, native evaluation, task simulation time, end-to-end wall time, error or stop mechanism, and evidence paths.
 
-每个任务的仿真时限由平台任务配置提供，开发与正式测试使用同一时限。重抓和稳定核验计入该回合预算。超时均记为失败。开发总墙钟、任务回合数量与单回合仿真时限分别记录。
+Success rate is successful task episodes divided by eligible formal episodes. A success on the second grasp counts once. Also report first-grasp success if measuring recovery. Report excluded attempts, reasons, retries, and incomplete layouts alongside the rate.
 
-## 5. 冻结后正式测试
+For small samples report Wilson 95% intervals. With n formal episodes, p=s/n, and z=1.96:
 
-1. 由公共调度器在开发前声明测试数量和停止规则，生成新测试布局。所有 Agent 使用相同布局与顺序规则，布局真值不输入策略。
-2. dev 与 test 分离。测试位置不用于调参。当前布局由 `tasks prepare` 为新实验生成。
-3. 首次成功后保存模型、提示词、任务与共享代码、配置、感知、硬件及资格的冻结记录。测试时模型根据当轮图像、深度和状态选择已声明的模块与调用参数，按固定规则处理有限恢复。
-4. 默认每项 10 个新位置，一次完整任务/位置，不“失败就换一个”。同回合允许的两次抓取仍只产生一个最终任务分数。开发中偶然成功的布局不加入正式分母。
-5. 开发、恢复和测试均使用平台原任务时限，每回合所有抓取与核验共用该时限。
-6. 任务策略导致的异常、不可达、碰撞、空抓、掉落和超时均保留为失败。外部基础设施故障单列；只有符合预先声明的重跑规则才可在同一布局重跑，保留两份记录。
-7. 10 个位置未跑完时，报告实际完成 K/10、其中成功 S/K 及未完成原因；结果标记 incomplete，不宣称完成了 10 回合。测试结束后再改策略，需要新版本、新完整测试批次。
-
-每回合记录：Agent/版本、任务/机器人、布局 ID、开发或测试、评价是否开始、抓取次数、结果、最终视觉结论、原评估器结果、任务仿真秒数、端到端墙钟、错误/停止机制和证据路径。
-
-成功率：`成功任务回合 / 有效正式任务回合总数`。同回合第二次抓取成功，任务成功记 1；另报首次抓取成功率，展示恢复贡献。存在被排除的基础设施回合时，同时公布排除数、理由、重跑数和未完成数，不能只给一个百分比。
-
-小样本同时报告 Wilson 95% 区间，避免把 10/10 当作 100% 可靠性。令 n 为正式任务回合数，p=s/n，z=1.96：
-
-```text
+~~~text
 center = (p + z²/(2n)) / (1 + z²/n)
 half   = z * sqrt(p(1-p)/n + z²/(4n²)) / (1 + z²/n)
 interval = [center-half, center+half]
-```
+~~~
 
-n=0 时成功率及区间为 null，显示“未测”。对多个 Agent 使用配对布局；资源允许时进行多个独立开发会话，分别报告首次成功用时和回合的分布。单会话结果不能代表某模型的稳定能力排名。
+With n=0, the success rate and interval are `null` and displayed as **Not measured**. Compare Agents on paired layouts. When resources allow, run multiple independent development sessions and report distributions of first-success time and episode counts.
 
-## 6. 用时不要混成一个指标
+## 6. Timing and cost metrics
 
-| 指标 | 含义 |
+| Metric | Meaning |
 |---|---|
-| 至首次成功开发墙钟 | 阅读、分析、改代码和全部失败诊断至首次完整成功 |
-| 正式单回合仿真时间 | 机器人实际推进物理步的时间；含真实减速、收敛、夹爪和保持 |
-| 正式单回合端到端墙钟 | 启动、模型读图推理、工具等待和动作到最终核验 |
-| 全部正式测试墙钟 | 固定测试批次的总现实用时 |
-| 计算/Token 成本 | 可用时记录 API usage、费用、CPU/GPU 和并行数；缺失不补造 |
+| Development wall time to first success | Reading, analysis, changes, and all failure diagnosis through first complete success |
+| Simulation time per formal episode | Time advanced by physics, including slowing, settling, gripper motions, and holds |
+| End-to-end wall time per formal episode | Startup, model image analysis, tool waits, actions, and final verification |
+| Total formal test wall time | Actual elapsed time for the declared batch |
+| Compute and token cost | API usage, charges, CPU, GPU, and concurrency when available |
 
-看图时仿真通常暂停，所以 5 秒仿真执行可能花数分钟端到端。不得用机械臂仿真秒数回答“DeepSeek 开发多久”。
+Simulation usually pauses during image inspection. A five-second simulation episode can take minutes end to end. Use development wall time for Agent development comparisons.
 
-## 7. 复用情况与失败归因
+## 7. Reuse and failure attribution
 
-开发完成后给出“能力 → 实际调用模块/函数 → 配置变化 → 是否新增底层实现”的清单。
+List each capability, the actual module and function called, parameter changes, and whether a low-level implementation was added.
 
-复用类别：
+- `reuse_only` uses an existing recipe and creates experiment records.
+- `task_composition` changes only parameters, targets, stage composition, or a thin entry point.
+- `module_extension` adds a base capability or changes a low-level interface or controller. Evaluate separately from a fixed library.
 
-- `reuse_only`：已有任务配方直接复用，新增实验记录。
-- `task_composition`：只调整参数、选点、阶段组合或薄运行入口。
-- `module_extension`：确实新增了基础能力、改变底层接口或控制器；与固定模块库条件分开。
+Assess reuse by what code runs. Keep semantic target errors, depth or extrinsics, grasp geometry, slip, reachability or limits, collision or tracking, task evaluation, deadline, infrastructure, and uncertainty distinct. Inspect elapsed time, action count, exceptions, and finish time before interpreting a `timeout` label. Record `failure_reason` and `stop_mechanism`.
 
-不要用新增文件数判断开发能力或复用率。薄任务适配器可以是正确的复用；复制一份抓取源码改名不是复用。
+## 8. Final report format
 
-失败分类至少区分：语义选点、深度/外参、抓取几何、持物滑移、可达/限位、碰撞/跟踪、任务判据、原时限、基础设施和不确定。`timeout` 标签本身不证明触发了时间保护：检查 elapsed、动作数、异常和 finish 时间，分别记录 `failure_reason` 与 `stop_mechanism`。
-
-## 8. 最终报告格式
-
-| Agent / 精确版本 | 任务 / 机械臂 / 后端 | 知识条件 | 开发回合至首次成功 | 开发用时 | 原时限正式成功 / N | 仿真秒数 | 端到端秒数 | 复用类别 |
+| Agent and exact version | Task, robot, and backend | Knowledge condition | Development episodes to first success | Development time | Formal success / N within deadline | Simulation seconds | End-to-end seconds | Reuse category |
 |---|---|---|---:|---:|---:|---:|---:|---|
-| 尚未测试 | — | — | — | — | 未测 | — | — | — |
+| Run pending | — | — | — | — | Not measured | — | — | — |
 
-时间分别报告分布或中位数，注明统计对象（全部回合、成功回合）。保留失败，不仅展示最快成功样本。表后列出置信区间、排除/重跑/未完成数、模块复用清单、冻结哈希、错误类别及证据路径。
+Report time distributions or medians and identify the population, such as all episodes or successes. Preserve failures. Include confidence intervals, exclusions, retries, incomplete counts, module reuse, freeze hashes, error categories, and evidence paths.
 
-## 9. 当前还需要公共调度器或 Agent 执行的工作
+## 9. Work for the shared coordinator or Agent
 
-- 读取目标、连接具体模型/API、实际向模型提供图像和工具。
-- 填写独立实验元数据与阶段事件，处理暂停恢复和跨重启计时。
-- 创建未使用的配对布局、隔离开发/测试信息、执行固定测试数量。
-- 在独立实验目录调用当前任务入口，复用已提供的桥接器、技能和评估器。
-- 核对冻结版本和图像证据，生成成功率与报告。
+- Interpret the objective, connect the model or API, and provide actual images and tools.
+- Record independent experiment metadata, phase events, pauses, and cross-restart timing.
+- Create unseen paired layouts, isolate development and test information, and execute the declared number of tests.
+- Reuse existing bridges, skills, and evaluators with independent task entry points.
+- Verify frozen sources and visual evidence, then compute and report success rates.
 
-物体私有真值和测试布局应由调度器/评估器掌握。当前同账户文件接口只提供使用约定，不构成操作系统权限隔离；严格评测需由公共调度器限制可见文件与信息。实验 Agent 可以读取自己动作的公开结果，不能在执行前读私有评价状态来规划动作。
+The coordinator or evaluator controls private object state and test layouts. The same-account file interfaces rely on a workflow convention. For strict evaluation, enforce file and information visibility at the coordinator. The Agent can read public action results.
 
-`tasks prepare` 为当前五项任务声明布局，并创建独立任务目录。
+`tasks prepare` declares layouts for five tasks and creates independent task folders.
 
-## 10. 案例参考与正式测试决策
+## 10. Reference cases and formal test decisions
 
+- Prioritize comparable successes verified by the native evaluator and visual evidence. Use them to plan the approach, stages, modules, and parameters. Set actual values from the current observation.
+- Use relevant failures to verify risks and decide whether to observe again or refine allowed parameters. Act immediately on observed danger or motion protection. Record when comparable successful references are unavailable.
+- The 90/10 priority governs analysis. Preserve reference values. Keep coordinates, speeds, action plans, and rates out of weighted averages. Count cases, sampling, and scores according to the declared protocol.
+- Record approaches from successes, risks checked against failures, and how current observations determined decisions.
+- Preregister reference mode and memory scope. `rolling_completed` permits verified completed episodes in the Agent's own experiment and requires their order and IDs. `frozen_reference` fixes the Agent's pre-test development reference set. Report the reference mode and score valid episodes against the same criteria.
 
-- **成功经验优先**。先参考条件可比、经任务评估和视觉证据确认的成功回合，形成对场景、接近方式、动作顺序、模块和参数选择的主要判断，再结合当前观测确定实际数值。
-- **失败经验辅助**。用相关失败回合检查风险、决定是否补充观测，以及是否在冻结规则允许的范围内微调。实际危险征兆和运动保护触发时立即响应。缺少可比成功案例时记录不足，依据当前观测和声明的规则执行。
-- 90/10 表达上述决策顺序和参考侧重。保留案例的原始数值，避免对目标坐标、速度、动作方案或成功率做 90/10 加权平均。案例数量、抽样比例和测试分数各按声明的协议记录。
-- 每轮记录主要参考的成功方法、用来核验的失败风险，以及当前观测如何决定动作、参数和模块选择。
-- 批次开始前声明参考方式与记忆范围。`rolling_completed` 允许参考自身本次实验中已完成且可复核的回合，记录测试顺序和所用案例。`frozen_reference` 使用测试前固定的自身开发记忆，适用于检验各轮独立泛化。报告注明所用方式，各有效回合按相同判据计分。经验分析遵守已冻结的动作和模块选择规则。
+Use `decision_priority`, `success_role`, and `failure_role` to record the reference rules.
 
-新实验使用模板的 `decision_priority`、`success_role` 和 `failure_role` 描述经验分析顺序。
+### Online choices per episode
 
-### 每轮可在线决定的内容
+Within frozen rules, use current images, depth, and robot state to choose targets, TCP poses, waypoints, speeds, action order, and available robot modules. Reference cases inform action structure. Compute geometry from the current observation and save references, actual parameters, and rationale.
 
-在冻结的规则与范围内，模型根据本轮实际图像、深度与机器人状态选择目标点、TCP 位姿、途经点、速度和动作顺序，并从已声明的机械臂控制模块中选用合适的模块。参考案例提供动作结构和判断依据，坐标与距离以当前观测计算。记录每轮引用的案例、实际参数和模块选择理由。
-
-发现需要修改源码、公共参数、提示词或模块选择规则时，先结束并保留当前批次，再建新版本、重新验证和冻结后另开测试批次。
+If execution sources, fixed parameters, operational prompts, or module selection rules require changes, preserve and close the batch, then validate and freeze a new execution version before testing it.

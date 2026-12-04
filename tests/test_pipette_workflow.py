@@ -16,14 +16,16 @@ from robot_base.records import RecordError
 
 
 class FrozenSourceTests(unittest.TestCase):
-    def test_task_instructions_are_frozen_with_the_python_policy(self):
+    def test_operational_prompt_is_frozen_with_the_python_policy(self):
         paths = {path.relative_to(study.ROOT).as_posix() for path in study.frozen_files()}
-        for name in ('AGENTS.md', 'README.md', 'docs/agent_benchmark/PROMPT.md',
-                     'docs/agent_benchmark/START_HERE.md', 'docs/agent_benchmark/MODULES.md',
-                     'docs/agent_benchmark/EVALUATION.md', 'tasks/README.md', 'tasks/experiment.py',
+        for name in ('docs/agent_benchmark/PROMPT.md', 'tasks/experiment.py',
                      'tasks/pick_up_the_pipette/policy.py',
-                     'platform_adapter/bridge.py', 'platform_adapter/README.md'):
+                     'platform_adapter/bridge.py', 'robot_base/frozen_sources.py'):
             self.assertIn(name, paths)
+        for name in ('AGENTS.md', 'README.md', 'docs/agent_benchmark/START_HERE.md',
+                     'docs/agent_benchmark/MODULES.md', 'docs/agent_benchmark/EVALUATION.md',
+                     'tasks/README.md', 'platform_adapter/README.md'):
+            self.assertNotIn(name, paths)
         self.assertFalse(any(name.startswith('archive/') for name in paths))
         self.assertFalse(any(name.startswith('formal_testing/') for name in paths))
 
@@ -76,6 +78,28 @@ class StudyTests(unittest.TestCase):
             self.assertEqual(len(definition['spec']['test_layouts']), 100)
             self.assertFalse(definition['spec']['condition']['historical_results_visible'])
             self.assertFalse((self.directory / task / 'freeze.json').exists())
+
+    def test_legacy_preparation_uses_archived_guides_and_live_execution_files(self):
+        doc = self.root / 'AGENTS.md'
+        prompt = self.root / 'PROMPT.md'
+        doc.write_text('Original guide', encoding='utf-8')
+        prompt.write_text('Fixed task instructions', encoding='utf-8')
+        with patch.object(study, 'frozen_files', return_value=[self.root / 'controller.py', doc, prompt]):
+            study.prepare(self.directory, 'test deployment')
+
+        archived_doc = self.directory / 'source_snapshot' / doc.name
+        doc.write_text('Updated guide', encoding='utf-8')
+        study.verify_preparation(self.directory)
+        doc.unlink()
+        study.verify_preparation(self.directory)
+
+        prompt.write_text('Changed task instructions', encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'Prepared source changed: PROMPT.md'):
+            study.verify_preparation(self.directory)
+        prompt.write_text('Fixed task instructions', encoding='utf-8')
+        archived_doc.write_text('Replaced archive', encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'Frozen source snapshot changed: AGENTS.md'):
+            study.verify_preparation(self.directory)
 
     def test_seed_stream_keeps_test_and_development_layouts_independent(self):
         first = study.make_layouts()
