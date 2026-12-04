@@ -1,9 +1,9 @@
-# 平台适配器目录
+# Platform adapter directory
 
-从 `Base` 创建平台分支后，把直接依赖仿真引擎、SDK、原生场景或设备接口的接入代码放在 `platform_adapter/`。多个任务共用的驱动、相机和场景接入放在这里供任务复用。
+After creating a platform branch from `Base`, put code that depends directly on the simulator engine, SDK, native scene, or equipment interface in `platform_adapter/`. Keep shared drivers, cameras, and scene integration here for reuse across tasks.
 
-- **平台启动与场景**。加载 SDK 和资产，创建、重置和关闭仿真环境。按布局加载场景，提供原生回合时限和物理时钟。
-- **机械臂、工具与安全**。对接机械臂、夹爪及传感器，转换坐标、单位与命令，落实工作空间、关节限位和运动保护。适配器使用的机器人、工具、相机和驱动配置也放在这里。
-- **观测与原生评估**。提供与机器人状态同步的 RGB-D 和相机标定数据。调用原生评估器并转换输出，评估用的私有真值只在评估链路内读取。
+- **Platform startup and scenes.** Load the SDK and assets, create, reset, and close the simulation. Load scenes by layout and expose the native episode deadline and physics clock.
+- **Arms, tools, and safety.** Integrate arms, grippers, and sensors. Convert frames, units, and commands, and enforce workspace, joint, and motion limits. Keep robot, tool, camera, and drive configuration here.
+- **Observations and native evaluation.** Provide RGB-D and camera calibration synchronized with the robot state. Invoke the native evaluator and translate its output. Private ground truth stays within the evaluation path.
 
-实现 [Base 适配器接口](../robot_base/adapter.py)，接入与标定按 [平台接入指南](../docs/PLATFORM_ADAPTER.md) 执行。任务如何选择目标、动作顺序和参数，由 [任务目录](../tasks/README.md) 中的策略处理。实验创建时，将实际使用的适配器和相关源码纳入 `source_files`。
+Implement the [Base adapter protocol](../robot_base/adapter.py) using the [platform adapter guide](../docs/PLATFORM_ADAPTER.md). Policies in the [task directory](../tasks/README.md) choose targets, action order, and parameters. Include the adapters and execution sources actually used in `source_files`.

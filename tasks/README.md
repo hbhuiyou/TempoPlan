@@ -1,10 +1,10 @@
-# 任务目录
+# Task directory
 
-在平台分支中，为每项任务建立 `tasks/<任务名>/`。把任务入口、执行策略、实验定义和该任务的使用说明放在同一目录。
+Create `tasks/<task_name>/` for each task on a platform branch. Put its entry point, policy, experiment definition, and usage instructions in that directory.
 
-- **入口与策略**。从 `platform_adapter/` 接入场景，通过 `RobotSession` 获取当前观测，根据实际看到的图像和测量选择公共动作、顺序及参数。任务专用的视觉处理和动作组合也放在这里。
-- **TCP 恢复**。公共会话默认将轨迹超差、终点超差、未收敛和保持漂移交给当轮策略恢复。停止后用新图和新的 `measurement_id` 提交单条 TCP 动作，成功后继续未执行步骤。双臂恢复使用原手臂，全程共用原任务时限。详见[动作反馈与恢复](../docs/WORKFLOW.md#观察执行和反馈)。
-- **实验定义与审核**。声明任务目标、开发与正式布局、布局种子、原任务时限、重跑预算和视觉通过条件。由实验流程通过适配器取得原生评估结果。任务策略只读取允许的观测。
-- **复跑说明**。记录标定、开发和正式测试入口，并指定实验输出目录。回合图像、`episode.json`、`freeze.json`、`summary.json` 和 `REPORT.md` 随各自实验保存在结果目录中。
+- **Entry point and policy.** Connect the scene through `platform_adapter/`. Use `RobotSession` for observations and choose public actions, order, and parameters from images and measurements that were actually inspected. Keep task-specific perception and action composition here.
+- **TCP recovery.** Public sessions let the policy recover from path or endpoint errors, failed settling, and hold drift. After a stop, use a fresh image and `measurement_id` for one TCP action. Resume unfinished steps after recovery. In dual-arm tasks use the original arm. All steps share the original deadline. See [action feedback and recovery](../docs/WORKFLOW.md#observation-execution-and-feedback).
+- **Experiment definition and review.** Declare the task objective, development and formal layouts, seeds, original deadline, retry budget, and visual pass criteria. The experiment obtains native evaluation results through the adapter. The task policy reads only permitted observations.
+- **Reproduction instructions.** Document calibration, development, and formal test entry points and the experiment output directory. Keep images, `episode.json`, `freeze.json`, `summary.json`, and `REPORT.md` with each experiment in the results directory.
 
-参考 [最小任务示例](../examples/minimal_task.py) 和 [实验模板](../docs/experiment.template.json)。按 [任务开发与测试流程](../docs/DEVELOPMENT_AND_TESTING.md) 取得首次完整成功后冻结执行源码。正式测试时，模型继续按当前观测选择现有模块和调用参数，并使用已冻结的代码。
+See the [minimal task example](../examples/minimal_task.py) and [experiment template](../docs/experiment.template.json). Follow the [development and testing guide](../docs/DEVELOPMENT_AND_TESTING.md) to freeze the execution sources after a complete first success. In formal tests, the model continues to select existing modules and parameters from current observations within the freeze.
