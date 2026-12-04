@@ -15,9 +15,9 @@ from robot_base.experiment import Experiment, _read
 
 ROOT = Path(__file__).resolve().parents[1]
 TASKS = {
-    "thermal_open": "AutoBio 热循环仪开盖",
-    "transfer_tube": "AutoBio 离心管转移",
-    "screw_tighten": "AutoBio 双臂拧紧离心管盖",
+    "thermal_open": "AutoBio thermal cycler opening",
+    "transfer_tube": "AutoBio centrifuge tube transfer",
+    "screw_tighten": "AutoBio dual-arm centrifuge tube cap tightening",
 }
 
 

@@ -30,53 +30,53 @@ EPISODES = [
 
 
 def render(**kwargs):
-    return render_task_report(task_id="pick_up_the_tube", label="抓取试管", summary=SUMMARY,
+    return render_task_report(task_id="pick_up_the_tube", label="Pick up the tube", summary=SUMMARY,
                               episodes=EPISODES, definition=DEFINITION, **kwargs)
 
 
 class TaskReportTests(unittest.TestCase):
     def test_title_and_conclusion_follow_the_task_ledger(self):
         text = render()
-        self.assertTrue(text.startswith("# 抓取试管（`pick_up_the_tube`）— 任务台账"))
-        self.assertIn("完整2轮。成功率按原始评估汇总为 **1/2 = 50.00%（失败 1 轮）**", text)
+        self.assertTrue(text.startswith("# Pick up the tube (`pick_up_the_tube`) — Task report"))
+        self.assertIn("Completed 2/2 formal episodes. Success rate under the original evaluation is **1/2 = 50.00%** (1 failed)", text)
 
     def test_metrics_table_reports_timing_and_counts(self):
         text = render()
-        self.assertIn("| 开发回合 / 开发用时 | 1 回合 / 2分03秒 |", text)
-        self.assertIn("| 测试结果 | 1/2 成功 / 已评估；计划2轮 |", text)
-        self.assertIn("| 仿真物理时间 | 12.50 秒（2 轮实测） |", text)
-        self.assertIn("| Wilson 95% 区间 | 10.00%–90.00% |", text)
-        self.assertIn("| 启动失败 / 评价后中断 | 0 次 / 0 次；均不计分，需按声明上限重跑 |", text)
+        self.assertIn("| Development episodes / wall time | 1 / 2 min 03 s |", text)
+        self.assertIn("| Test result | 1/2 successful, 2 planned |", text)
+        self.assertIn("| Simulation time | 12.50 s (2 measured episodes) |", text)
+        self.assertIn("| Wilson 95% interval | 10.00%–90.00% |", text)
+        self.assertIn("| Startup failures / interruptions after evaluation started | 0 / 0. Unscored. Retry within the declared limit. |", text)
         self.assertIn("`freeze.json`", text)
 
     def test_failure_table_uses_the_stable_category_code(self):
         text = render()
-        self.assertIn("## 测试失败原因与数量", text)
-        self.assertIn("| 达到任务时限仍未完成 | 1 | `time_limit` |", text)
-        self.assertIn("## 开发阶段失败原因与数量", text)
-        self.assertIn("无。", text)
+        self.assertIn("## Test failures by reason", text)
+        self.assertIn("| Task deadline exceeded | 1 | `time_limit` |", text)
+        self.assertIn("## Development failures by reason", text)
+        self.assertIn("None.", text)
 
     def test_empty_batch_shows_untested_timing(self):
         summary = {**SUMMARY, "scored_tests": 0, "successes": 0, "test_sim_s": None,
                    "test_wall_s": 0., "confidence_interval_95": None}
-        text = render_task_report(task_id="pick_up_the_tube", label="抓取试管",
+        text = render_task_report(task_id="pick_up_the_tube", label="Pick up the tube",
                                   summary=summary, episodes=[], definition=DEFINITION)
-        self.assertIn("| 仿真物理时间 | 未测 |", text)
-        self.assertIn("| 测试端到端墙钟 | 未测 |", text)
+        self.assertIn("| Simulation time | Not measured |", text)
+        self.assertIn("| End-to-end test wall time | Not measured |", text)
 
     def test_report_counts_evidence_archive_failures(self):
         archive_failure = {"phase": "test", "status": "infrastructure_error",
                            "evaluation_started": True, "failure_category": "evidence_archive"}
-        text = render_task_report(task_id="pick_up_the_tube", label="抓取试管",
+        text = render_task_report(task_id="pick_up_the_tube", label="Pick up the tube",
                                   summary=SUMMARY, episodes=[*EPISODES, archive_failure])
-        self.assertIn("证据归档失败 1 次", text)
-        self.assertIn("1/2 成功 / 已评估", text)
+        self.assertIn("evidence archive failures: 1", text)
+        self.assertIn("1/2 successful", text)
 
     def test_extra_sections_and_labels_are_inserted(self):
-        text = render(sections=[("控制器错误的逐轮细节", "示例说明。")],
-                      reason_labels={"Original task deadline exceeded": "超过原任务时限"})
-        self.assertIn("## 控制器错误的逐轮细节\n\n示例说明。", text)
-        self.assertIn("| 超过原任务时限 | 1 | `time_limit` |", text)
+        text = render(sections=[("Controller errors by episode", "Example details.")],
+                      reason_labels={"Original task deadline exceeded": "Exceeded original task deadline"})
+        self.assertIn("## Controller errors by episode\n\nExample details.", text)
+        self.assertIn("| Exceeded original task deadline | 1 | `time_limit` |", text)
 
 
 if __name__ == "__main__":

@@ -59,7 +59,7 @@ def main(argv=None):
     CHANNEL = RESULTS / 'channel'
     QUAL = args.qualification.resolve() if args.qualification else RESULTS / 'calibration/qualification.json'
     if args.phase == 'status':
-        print(json.dumps(report(Experiment(RUN, ROOT), 'transfer_tube', 'AutoBio 离心管转移'), ensure_ascii=False, indent=2))
+        print(json.dumps(report(Experiment(RUN, ROOT), 'transfer_tube', 'AutoBio centrifuge tube transfer'), ensure_ascii=False, indent=2))
         return
     layout = args.layout or (f'test_{args.test_seed_start}' if args.phase == 'test' else 'dev_0')
     spec = ExperimentSpec(
@@ -86,7 +86,7 @@ def main(argv=None):
     elif args.phase == 'freeze':
         exp = Experiment(RUN, ROOT)
         exp.freeze()
-        print(json.dumps(report(exp, 'transfer_tube', 'AutoBio 离心管转移'), ensure_ascii=False, indent=2))
+        print(json.dumps(report(exp, 'transfer_tube', 'AutoBio centrifuge tube transfer'), ensure_ascii=False, indent=2))
         return
     elif args.phase == 'development':
         exp = Experiment(RUN, ROOT) if RUN.exists() else Experiment.create(
@@ -121,7 +121,7 @@ def main(argv=None):
             write_json(CHANNEL / 'episode_result.json', episode)
             print(episode.get('score'), flush=True)
         finally:
-            report(exp, 'transfer_tube', 'AutoBio 离心管转移')
+            report(exp, 'transfer_tube', 'AutoBio centrifuge tube transfer')
     finally:
         adapter.close()
 

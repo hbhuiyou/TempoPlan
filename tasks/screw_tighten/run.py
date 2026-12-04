@@ -235,7 +235,7 @@ def main(argv=None):
             experiment.record_interruption(args.interrupted_phase, args.layout, args.reason)
         if args.phase == "freeze":
             experiment.freeze()
-        print(json.dumps(report(experiment, "screw_tighten", "AutoBio 双臂拧紧离心管盖"),
+        print(json.dumps(report(experiment, "screw_tighten", "AutoBio dual-arm centrifuge tube cap tightening"),
                          ensure_ascii=False, indent=2))
         return
 
@@ -317,7 +317,7 @@ def main(argv=None):
                                      policy=policy, review=policy.review)
             print(json.dumps(episode.get("score", episode.get("reason")), ensure_ascii=False), flush=True)
         finally:
-            report(experiment, "screw_tighten", "AutoBio 双臂拧紧离心管盖")
+            report(experiment, "screw_tighten", "AutoBio dual-arm centrifuge tube cap tightening")
     finally:
         platform.close()
 
