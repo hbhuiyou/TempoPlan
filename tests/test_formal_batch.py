@@ -10,7 +10,7 @@ from formal_testing import FormalBatch
 from formal_testing import __main__ as formal
 from robot_base.controller import ContinuousController
 from robot_base.experiment import Experiment, ExperimentSpec, VisualReview
-from robot_base.io import write_json
+from robot_base.io import sha256, write_json
 from robot_base.qualification import calibrate
 from robot_base.records import RecordError
 from robot_base.session import Action
@@ -46,8 +46,10 @@ class FormalBatchTests(unittest.TestCase):
                                   orientation_tolerance_rad=.02)
         spec = ExperimentSpec(("dev_0",), ("test_200",), .5, "goal_verified",
                               {"model": "test", "layout_seeds": {"dev_0": 100, "test_200": 200}})
-        self.origin = Experiment.create(self.root / "run", self.root, spec, source_files=[self.source],
-                                        qualification=qualification)
+        self.origin = Experiment.create(
+            self.root / "run", self.root, spec,
+            source_files=[self.source, self.root / "AGENTS.md"], qualification=qualification,
+        )
         self.options = dict(arm=self.arm, platform=self.platform, identity=identity, policy=policy, review=review)
 
     def test_new_batch_reuses_existing_success_without_touching_old_layouts(self):
@@ -92,6 +94,40 @@ class FormalBatchTests(unittest.TestCase):
         with self.assertRaises(RecordError):
             batch.check_layout("test_400")
         self.assertEqual(self.platform.layout_ids, ["dev_0"])
+
+    def test_documentation_edits_reuse_a_legacy_first_success(self):
+        guide = self.root / "AGENTS.md"
+        guide.write_text("Original instructions", encoding="utf-8")
+        prompt = self.root / "PROMPT.md"
+        prompt.write_text("Fixed task prompt", encoding="utf-8")
+        definition_path = self.origin.directory / "experiment.json"
+        definition = json.loads(definition_path.read_text(encoding="utf-8"))
+        self.assertNotIn(guide.name, definition["source_files"])
+        definition["source_files"].extend((guide.name, prompt.name))
+        write_json(definition_path, definition)
+        sources = {**self.origin._sources(definition), guide.name: sha256(guide)}
+        with patch.object(self.origin, "_sources", return_value=sources):
+            self.origin.run("development", "dev_0", **self.options)
+
+        record = self.origin.test_ready()
+        first_success_files = (definition_path, Path(record["freeze"]), Path(record["episode"]))
+        original = [path.read_bytes() for path in first_success_files]
+        guide.write_text("Translated instructions", encoding="utf-8")
+        batch = FormalBatch.declare(self.origin, "new", ["test_400"])
+        self.origin.run("test", "test_200", **self.options)
+        guide.unlink()
+        self.assertTrue(batch.run("test", "test_400", **self.options)["score"]["success_within_original_deadline"])
+        self.assertEqual([path.read_bytes() for path in first_success_files], original)
+
+        fixed_prompt = prompt.read_bytes()
+        prompt.write_text("Changed task prompt", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "files changed: PROMPT.md"):
+            batch.verify()
+        prompt.write_bytes(fixed_prompt)
+        snapshot = self.origin.directory / "source_snapshot" / guide.name
+        snapshot.write_text("Tampered snapshot", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Frozen source snapshot changed: AGENTS.md"):
+            batch.verify()
 
     def test_layout_payload_belongs_to_the_formal_batch(self):
         self.origin.run("development", "dev_0", **self.options)

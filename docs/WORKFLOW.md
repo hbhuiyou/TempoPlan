@@ -1,14 +1,14 @@
-# 统一运行示例
+# Workflow examples
 
-平台分支实现 [平台接入接口](PLATFORM_ADAPTER.md)，并提供 `adapter`、工具变换 `tool`、配置身份 `identity` 和任务评估器。把以下代码放在平台分支自己的入口文件，使用该平台的布局编号和判据。
+A platform branch implements the [platform adapter protocol](PLATFORM_ADAPTER.md). It supplies an `adapter`, tool transform `tool`, configuration identity `identity`, and task evaluator. Put the following code in the platform branch's entry point and use its actual layout IDs and criteria.
 
-## 最小任务骨架
+## Minimal task example
 
-从项目根目录执行 `python -m examples.minimal_task demo --directory results/my_first_run`。使用新目录或空目录，示例会自行生成标定、开发证据、冻结记录和测试报告。也可按阶段使用 `inspect`、`calibrate`、`development`、`test test_near`、`test test_far` 和 `status`，各命令使用同一个 `--directory`。`demo` 会将汇总写到 `run/summary.json`，并生成单任务台账 `run/REPORT.md`；`status` 会从现有回合生成最新汇总。二次开发时用本平台实现替换示例的 `MockPlatform`，并实现本任务的策略、评估和审图。
+From the project root, run `python -m examples.minimal_task demo --directory results/my_first_run`. Use a new or empty directory. The example generates calibration, development evidence, a freeze, and a test report. To run individual stages, use `inspect`, `calibrate`, `development`, `test test_near`, `test test_far`, and `status` with the same `--directory`. `demo` writes `run/summary.json` and `run/REPORT.md`. `status` summarizes existing episodes. Replace `MockPlatform` with your own integration and implement the task policy, evaluator, and visual review.
 
-## 空载标定
+## Unloaded calibration
 
-在检查过安全空间的空场景中，模型或开发者指定探针方向和幅度。身份记录包含平台、机器人、适配器版本，以及实际资产、驱动和物理配置标识或哈希。
+Run probes in an inspected, unloaded scene with enough clearance. The model or developer picks the probe directions and magnitudes. The configuration identity contains the platform, robot, adapter revision, and actual asset, drive, and physics identifiers or hashes.
 
 ~~~python
 from robot_base.controller import ContinuousController
@@ -26,11 +26,11 @@ qualification = calibrate(
 verify_qualification(qualification, arm, identity, require_gripper=True)
 ~~~
 
-`probes.json` 保存实测动作、误差和夹爪开度。`qualification.json` 绑定配置、工具、控制周期、相关 Base 源码及探针哈希。标定覆盖探针姿态附近的空载响应。持物行为由新的任务回合评估。运动专用平台省略 `gripper=adapter` 并使用 `gripper=False`。
+`probes.json` stores measured actions, errors, and gripper openings. `qualification.json` binds the configuration, tool, control period, applicable Base sources, and probe hashes. Calibration covers unloaded behavior near the probe poses. Evaluate behavior while holding an object in new task episodes. For a platform with motion only, omit `gripper=adapter` and set `gripper=False`.
 
-## 观察、执行和反馈
+## Observation, execution, and feedback
 
-`session` 由运行器传入，也可在经验证的调试环境中直接用 `RobotSession(arm, adapter)` 创建。
+The runner supplies `session`. In a verified debugging environment, you can instantiate it with `RobotSession(arm, adapter)`.
 
 ~~~python
 from robot_base.session import Action
@@ -38,48 +38,48 @@ from robot_base.session import Action
 def policy(session):
     capabilities = session.capabilities()
     observation = session.observe([capabilities["camera_views"][0]])
-    # 在这里实际查看图像后选择动作。下面演示调用方明确指定的 1 cm 相对上移。
+    # Inspect the image before selecting an action. This is an explicit 1 cm upward move.
     result = session.execute(
         Action("move_relative", {"delta_world_m": [0.0, 0.0, 0.01],
                                  "speed_m_s": 0.05, "motion_context": "empty"}),
         measurement_id=observation["measurement_id"],
     )
-    # 将反馈交给策略。收到下列 TCP 恢复状态时先重新观测。
+    # Give the feedback to the policy. Observe again before attempting TCP recovery.
 ~~~
 
-从图像选目标时，用 `point_from_pixel()` 或 `point_from_region()` 得到世界坐标和来源 `measurement_id`。同一观测令牌用于一次显式动作或一个完整计划。仿真步已推进、令牌已使用或获取了新观测时，旧令牌会失效。
+For image-derived targets, use `point_from_pixel()` or `point_from_region()` to obtain world coordinates and their `measurement_id`. An observation token authorizes one explicit action or a complete plan. Advancing simulation, consuming the token, or taking a new observation invalidates the old token.
 
-有回合预算时，单臂和双臂观测都返回 `remaining_sim_s`。模型据此为退离和稳定核验保留时间。
+With an episode budget, both single- and dual-arm observations provide `remaining_sim_s`. Reserve time for withdrawal and stability verification.
 
-`execute_plan()` 按给定列表执行。每个计划最多闭爪一次，无法恢复的动作失败会结束该计划和回合的动作权限。可使用 [组合动作](../robot_base/actions.py) 的 `grasp_actions()` 或 `release_actions()`，由模型填写接近、抓取、放置与退离坐标、姿态和速度。闭爪动作完成后明确发出抬升动作并看图确认。若未夹住，只要剩余时限足够，就用新观测重新定位并提交重抓计划。释放后核对退离和稳定。动作反馈包含请求参数、观测号、起止实测 TCP、物理用时、执行状态和停止原因。
+`execute_plan()` executes the given action list in order. Each plan permits at most one gripper close. An unrecoverable action error ends the plan and the episode's action permissions. Use [action composition helpers](../robot_base/actions.py) such as `grasp_actions()` and `release_actions()` to supply approach, grasp, placement, and withdrawal poses and speeds. Explicitly lift after closing and inspect the image. If the grasp missed and time remains, localize again from a new observation and submit a retry plan. Verify withdrawal and stability after releasing. Feedback includes request parameters, the observation ID, measured start and end TCP poses, simulation duration, execution status, and stop reason.
 
-单臂和双臂的 `execute()`、`execute_plan()` 默认启用 TCP 恢复。
+TCP recovery is enabled by default in single- and dual-arm `execute()` and `execute_plan()`.
 
-| 反馈状态 | 触发条件 |
+| Status | Trigger |
 |---|---|
-| `tracking_retry_required` | 轨迹位置偏差超限 |
-| `endpoint_retry_required` | 终点位置或姿态超差，反馈包含末端是否稳定 |
-| `tcp_retry_required` | 收敛或轨迹步数预算耗尽、保持漂移等 TCP 控制器停止条件 |
+| `tracking_retry_required` | Position tracking error along the trajectory exceeds its limit. |
+| `endpoint_retry_required` | Endpoint position or orientation is outside tolerance. Feedback reports whether the endpoint is stable. |
+| `tcp_retry_required` | The settling or trajectory step budget was exhausted, the hold drifted, or another TCP controller stop occurred. |
 
-收到任一恢复状态后，先获取新观测，再提交一条 `move_tcp_pose`、`move_relative`、`rotate_relative` 或 `hold`。双臂恢复使用原来的 `arm`。动作成功后按新观测继续未执行的步骤。恢复共用原回合剩余时间。平台保护、状态不可用和回合超时仍结束回合。
+After one of these statuses, get a new observation and submit one `move_tcp_pose`, `move_relative`, `rotate_relative`, or `hold`. For dual arms use the original `arm`. Resume unfinished steps from current observations after recovery. Recovery shares the remaining episode time. Platform protection, unavailable state, or timeout ends the episode.
 
-### 让外部 Agent 交互
+### Connect an external agent
 
-完成本地 `inspect` 与 `calibrate` 后，可用 `python -m examples.minimal_task development --interactive --directory results/my_agent_run` 创建交互式实验。实验记录会保存交互模式，随后使用相同目录执行 `development` 或 `test` 即可继续。为新平台接入时，可复用 `AgentPolicy` 和 `exchange_files`，在每个回合自己的目录中交换消息。
+After local `inspect` and `calibrate`, use `python -m examples.minimal_task development --interactive --directory results/my_agent_run` to create an interactive experiment. The experiment stores that mode. Use the same directory for later `development` or `test` commands. Reuse `AgentPolicy` and `exchange_files` to exchange messages in a separate directory for each episode.
 
-- 打开 `agent/decision_000.request.json`，查看 `observation.cameras` 引用的实际 RGB，结合深度、位姿、剩余时间和 `previous_feedback` 决策。模拟示例以 PPM 文件表示合成的目标标记，平台接入时使用其可查看的 RGB 文件格式。
-- 用原子写入提交同名 `.response.json`。填写当前 `measurement_id`、`viewed_images` 路径列表和 `reason`。下达动作时再提供 `actions`，每项为 `{"name": "公共动作名", "parameters": {...}}`。双臂另填 `arm`。结束策略时填 `"finish": true`。
-- 收到任一 TCP 恢复状态后，从下一条请求读取新图和测量号。用 `actions` 提交一条 TCP 动作，双臂沿用原 `arm`。
-- 根据 `review.request.json` 重新审图，提交 `review.response.json`，填写本次测量号、图像路径、理由和 `verdict`。示例任务的判定值为 `target_verified` 或 `target_unverified`。示例交互审核记为 `self_reviewed`。
-- 等待回复的墙钟超时独立记录。平台在等待过程中保持仿真时钟，任务仍按平台原始仿真时限计分。
+- Open `agent/decision_000.request.json` and inspect the actual RGB images referenced by `observation.cameras`. Decide using the images, depth, pose, remaining time, and `previous_feedback`. The mock example uses PPM images for synthetic target markers. Use your platform's viewable RGB format for integration.
+- Atomically write the corresponding `.response.json`. Include the current `measurement_id`, `viewed_images` paths, and `reason`. To act, supply `actions` with entries like `{"name": "move_relative", "parameters": {...}}`. Include `arm` for dual-arm tasks. Set `"finish": true` to finish the policy.
+- After a TCP recovery status, inspect the next request's fresh image and measurement ID. Use `actions` to submit one TCP action. In dual-arm tasks reuse the same `arm`.
+- Inspect the images from `review.request.json` and submit `review.response.json` with its measurement ID, image paths, rationale, and `verdict`. The example verdicts are `target_verified` and `target_unverified`. The interactive example records `self_reviewed`.
+- Waiting for a reply has a separate wall-clock timeout. The platform holds the simulation clock while waiting, so the task is scored against the original simulation deadline.
 
-## 开发、冻结和独立测试
+## Development, freezing, and independent testing
 
-已有可核验首胜后，按[独立正式批次](TEST_BATCHES.md)声明新布局并在对应批次归档。下方示例演示从开发到原计划测试的基本接口。
+With a verifiable first success, use [independent formal batches](TEST_BATCHES.md) to declare and archive new layouts. This example shows the basic interface from development to testing layouts in the original plan.
 
-先创建实验并记录条件。整批正式测试使用冻结的 `policy` 入口、模块实现、适配器和评估器。每轮根据当前观测自由选择现有模块、动作顺序和调用参数。参考案例的使用方式见 [任务开发与独立测试](DEVELOPMENT_AND_TESTING.md#参考回合的-9010-决策优先级)。
+Create an experiment and record its conditions. All formal tests use the frozen `policy` entry point, module implementations, adapter, and evaluator. For each episode, choose existing modules, action order, and call parameters using the current observation. See the [decision priority guide](DEVELOPMENT_AND_TESTING.md#the-9010-decision-priority-for-reference-episodes) for reference cases.
 
-将[实验模板](experiment.template.json)复制为 `results/experiment.plan.json` 并填写实际条件。单臂的 `qualification` 填资格文件路径，双臂填臂名到资格文件路径的映射。使用新目录保存本次运行。
+Copy the [experiment template](experiment.template.json) to `results/experiment.plan.json` and fill in the actual conditions. For one arm, `qualification` is a qualification file path. For two arms, map arm names to qualification paths. Save the run in a fresh directory.
 
 ~~~python
 import json
@@ -99,7 +99,7 @@ experiment = Experiment.create(
 
 def review(observe):
     observation = observe(["inspection"])
-    # 交给独立审核人或已声明的审核器，等待实际结论和回合目录中的图像文件。
+    # Submit to the independent reviewer and get a verdict and archived image paths.
     verdict, paths = independent_reviewer(observation)
     return VisualReview(verdict, tuple(paths), "independent")
 
@@ -112,12 +112,12 @@ if development.get("score", {}).get("success_within_original_deadline"):
 episodes = experiment.episodes()
 summary = experiment.summary(episodes=episodes)
 write_json(experiment.directory / "summary.json", summary)
-write_task_report(experiment, task_id="your_task", label="任务名称",
+write_task_report(experiment, task_id="your_task", label="Task name",
                   summary=summary, episodes=episodes)
 ~~~
 
-`source_files` 使用实际文件路径，列全任务所用的 Base 公共代码、任务入口、模块实现、平台适配器和评估器。每个回合保存 `episode.json` 和动作、观测日志 `events.jsonl`。独立评估器返回原有任务判据是否通过，审核函数只接收观测入口，提供真实视觉结论和可追溯证据。策略只接收公共会话。独立的进程或文件权限可进一步隔离同账户下的私有评估数据。实验汇总分别显示开发墙钟、正式测试墙钟、计分、未完成、基础设施失败和 Wilson 95% 区间。
+Use actual paths in `source_files`. Include shared Base code used by the task, task and module implementations, the adapter, evaluator, operational prompts, and execution configuration. Documentation such as `AGENTS.md`, READMEs, and guides is editable after freezing. Each episode archives `episode.json` and the `events.jsonl` action and observation log. The independent evaluator reports whether the original task criteria passed. The visual reviewer receives only observation access and supplies a real verdict with traceable evidence. The policy receives only the public session. A separate process or file permissions can further isolate private evaluator data under the same account. The summary reports development and test wall times, scores, incomplete layouts, infrastructure failures, and the Wilson 95% interval.
 
-分阶段执行时用 `Experiment("results/run_001", ".")` 打开已有实验。确认中断进程已停止后，用 `record_interruption(phase, layout_id, reason)` 登记中断，再重新提交该布局。首次成功已归档但自动冻结未完成时，用 `freeze()` 补做冻结。完成后运行上面示例的报告生成部分。
+To work in stages, open the existing experiment with `Experiment("results/run_001", ".")`. After confirming the interrupted process stopped, use `record_interruption(phase, layout_id, reason)` and resubmit the layout. If the first success was archived but automatic freezing was interrupted, run `freeze()` to finish freezing. Run the report code above when done.
 
-两只机械臂在同一场景交替操作时，可沿用每臂标定、原时限和冻结流程，使用[双臂固定与装配模板](DUAL_ARM_WORKFLOW.md)。
+For two arms alternating in one scene, use the same per-arm calibration, original deadline, and freezing workflow with the [dual-arm fixture and assembly template](DUAL_ARM_WORKFLOW.md).

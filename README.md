@@ -1,78 +1,76 @@
 # Coding Agent Base
 
-面向机器人仿真的二次开发基线。模型通过公共接口读取观测、指定机械臂动作并核对反馈；`robot_base/` 提供 TCP 控制、RGB-D 定位、组合动作、标定校验和从开发到冻结评测的流程。平台 SDK、场景、相机和任务评估器放在平台分支，不进入 Base。
+A baseline for building robot simulation tasks. Models use public interfaces to observe the scene, command robotic arms, and check feedback. `robot_base/` provides TCP control, RGB-D localization, action composition, calibration checks, and the workflow from development through frozen evaluation. Platform branches contain the SDK integration, scenes, cameras, and task evaluators.
 
-## 快速开始
+## Quick start
 
-需要 Python 3.10 或更新版本。从项目根目录运行：
+Use Python 3.10 or later. From the project root, run:
 
 ~~~bash
 python -m pip install -r requirements.txt
 python -m unittest discover -s tests -v
 ~~~
 
-测试使用模拟适配器和合成传感数据，不接仿真器也能核对接口行为。为新平台从 `Base` 创建 `Base-<平台名>` 分支，在分支上实现适配器、相机和场景：
+The unit tests exercise the interfaces with mock adapters and synthetic sensor data. To integrate a new simulator, branch from `Base` and implement its adapter, cameras, and scenes:
 
 ~~~bash
 git switch -c Base-Platform Base
 ~~~
 
-公共代码在 [robot_base/](robot_base/)，平台只需实现[适配器协议](robot_base/adapter.py)；接入步骤见[平台接入指南](docs/PLATFORM_ADAPTER.md)，观测、动作和评测的用法见[运行示例](docs/WORKFLOW.md)。
+Shared code lives in [robot_base/](robot_base/). Implement the [adapter protocol](robot_base/adapter.py), follow the [platform adapter guide](docs/PLATFORM_ADAPTER.md), and see the [workflow examples](docs/WORKFLOW.md) for observations, actions, and evaluation.
 
-### 从空目录验证模板
+### Verify the template in an empty directory
 
 ~~~bash
 python -m examples.minimal_task demo --directory results/my_first_run
 ~~~
 
-本地模拟示例依次完成接入检查、空载标定、开发和两个独立布局的测试。它在新目录生成观测、动作日志、`freeze.json`、`run/summary.json` 和单任务台账 `run/REPORT.md`。二次开发时从 [最小任务骨架](examples/minimal_task.py) 开始，替换平台适配器、任务策略与评估器，使用自己的实验目录和本轮运行证据。示例使用合成 RGB-D 数据和理想位置跟踪，具体仿真平台需另行验证。
+The local mock example runs integration checks, unloaded calibration, development, and tests on two independent layouts. It writes observations, action logs, `freeze.json`, `run/summary.json`, and `run/REPORT.md` to a new directory. Use the [minimal task example](examples/minimal_task.py) as a starting point and substitute your platform adapter, policy, and evaluator. Use a dedicated experiment directory and evidence from your actual run. The example uses synthetic RGB-D data and ideal position tracking. Validate your simulator separately.
 
-## 如何使用
+## Usage
 
-开发、恢复、调参与正式测试使用平台规定的同一单回合时限。闭爪动作完成但审图发现未抓住时，可根据新观测在剩余时间内继续重抓。全部重抓与最终核验共用同一时限，超时记为失败。
+Development, recovery, tuning, and formal testing use the platform's original per-episode deadline. If visual inspection shows the object was missed after closing the gripper, use a fresh observation and retry within the remaining time. Grasp retries and final verification share the original deadline. A timeout counts as a failure.
 
-所有任务共用 TCP 恢复流程。轨迹偏差、终点超差、收敛窗口耗尽或保持漂移会暂停当前计划。策略用新观测在原回合剩余时间内恢复，再继续未执行的步骤。
+All tasks use the same TCP recovery workflow. Path error, endpoint error, an exhausted settling window, or hold drift pauses the current plan. The policy uses a fresh observation to recover within the remaining time before it resumes unfinished steps.
 
-本分支提供 [LabUtopia Level-1 Shake](tasks/shake/README.md#复跑入口复现者自己的实验) 和 [Level-2 Pour Liquid](tasks/pour_liquid/README.md#复跑入口复现者自己的实验)。任务文档提供各自的运行命令。新版流程使用新的标定和实验目录，正式放行前核验本实验的首胜记录。两个任务按各自的原生评估器和原任务时限计分，每个正式布局最多运行一次，任务台账写入实验目录下的 `REPORT.md`。Pour 同时保留原生评估器的 `native_summary.json`。
+This branch provides [LabUtopia Level-1 Shake](tasks/shake/README.md#reproduce-the-task-in-a-new-experiment) and [Level-2 Pour Liquid](tasks/pour_liquid/README.md#reproduce-the-task-in-a-new-experiment). Their guides give the commands for separate calibration and experiment directories. Formal testing requires the experiment's own verified first success. Each task uses its native evaluator and original deadline. Each formal layout is scored once. The task ledger is `REPORT.md` in the experiment directory. Pour Liquid also retains the native evaluator's `native_summary.json`.
 
-任务策略、入口和复现指南位于 `tasks/`。LabUtopia 适配器集中在 [`platform_adapter/`](platform_adapter/)。[`ShakePlatform`](platform_adapter/shake.py) 接入 Isaac Sim 场景、Franka 控制和 RGB-D 观测。[`PourPlatform`](platform_adapter/pour_liquid.py) 继承它，并接入 Pour Liquid 的场景和原生评估器。
+Task policies, entry points, and reproduction guides are in `tasks/`. The [platform adapters](platform_adapter/) include [`ShakePlatform`](platform_adapter/shake.py), which connects the Isaac Sim scene, Franka controls, and RGB-D observations, and [`PourPlatform`](platform_adapter/pour_liquid.py), which extends it with the Pour Liquid scene and native evaluator.
 
-已有冻结实验按原提交的源码路径和哈希复核。适配器仍位于 `tasks/` 的上一版对应 `6db7d3e`，`task.*` 入口对应 `d541102`，更早的根目录任务入口对应 `ac0e4a1`。
+Older experiments can be verified against the source paths and hashes of their original revisions. `6db7d3e` used adapters under `tasks/`, `d541102` used `task.*` entry points, and `ac0e4a1` used entry points in the repository root.
 
-1. 在平台分支补齐适配器、工具标定和相机配置，确认空载动作能执行并收敛。
-2. 把任务交给 AI 编码代理，让它读 `AGENTS.md`，按实验模板开发、冻结并在独立场景测试。
-3. 按它的记录核对开发回合数与用时、正式测试成功数与总数、主要失败原因；未执行的项目应为「未测」。
+1. Implement the adapter, tool calibration, and camera configuration on the platform branch. Verify that unloaded motions execute and settle.
+2. Give the task to an AI coding agent. Ask it to read `AGENTS.md` and follow the experiment template for development, freezing, and independent testing.
+3. Check the recorded development episode count and timing, successful and total formal tests, and main failure causes. Anything that was never run should be **Not measured**.
 
-若使用此模板进行适配开发，可以输入提示词：
-
-~~~text
-请阅读当前项目的 `AGENTS.md`，按其中的指南和实验模板，在【仿真平台】上开发并测试【任务】。代码写入当前项目，而非仿真平台上的代码
-
-优先复用 `Base` 的观测、机械臂操作和评测接口。按需补齐平台适配，根据当前观测决定动作、目标和顺序。先在开发场景取得首次完整成功且非超时，再冻结方案，在独立场景下按原任务时限测试。
-
-请实际执行并记录首次成功所需的开发回合数和用时、正式测试的成功数与总数，以及主要失败原因。未执行的项目标为「未测」。
-~~~
-
-把【仿真平台】和【任务】替换为实际平台与任务后发送即可。
-
-开发完成并冻结后进入正式测试阶段，另开会话输入测试提示词：
+Example prompt for developing a task with this template:
 
 ~~~text
-请严格遵循 `AGENTS.md`，在【实验目录】中仅对【任务】的【测试布局】执行正式测试，并按规程报告结果。
+Read the project's AGENTS.md. Use its guidelines and experiment template to develop and test [task] in [simulator]. Write the code in this project.
+
+Reuse the Base observation, arm control, and evaluation interfaces wherever possible. Implement any necessary platform integration. Decide the actions, targets, and order from current observations. Achieve the first complete success within the deadline on a development layout, then freeze the execution inputs and test on independent layouts under the original task deadline.
+
+Run the task and record development episodes and time to first success, successful and total formal tests, and the main failure causes. Mark work that was never run as Not measured.
 ~~~
 
-替换【实验目录】、【任务】和【测试布局】后发送。测试前按 `AGENTS.md` 核验首胜记录。
+Replace `[simulator]` and `[task]` before sending. After development and freezing, start a separate conversation for formal testing:
 
-## 文档入口
+~~~text
+Follow AGENTS.md and run formal tests for [task] on [test layouts] in [experiment directory]. Report the results using the project protocol.
+~~~
 
-| 文件 | 用途 |
+Fill in the experiment directory, task, and layouts, then verify the first-success record as described in `AGENTS.md` before testing. Documentation-only edits can reuse the existing first success.
+
+## Documentation
+
+| File | Purpose |
 |---|---|
-| [AGENTS.md](AGENTS.md) | 给 AI 的项目入口、执行顺序与报告要求 |
-| [docs/PLATFORM_ADAPTER.md](docs/PLATFORM_ADAPTER.md) | 适配器接口、坐标与单位、接入检查顺序 |
-| [docs/DEVELOPMENT_AND_TESTING.md](docs/DEVELOPMENT_AND_TESTING.md) | 开发、首次成功冻结与独立测试流程 |
-| [docs/WORKFLOW.md](docs/WORKFLOW.md) | 标定、观测、动作与实验的运行示例 |
-| [docs/TEST_BATCHES.md](docs/TEST_BATCHES.md) | 用原首胜声明和执行新的正式布局 |
-| [docs/DUAL_ARM_WORKFLOW.md](docs/DUAL_ARM_WORKFLOW.md) | 双臂固定与装配任务模板 |
-| [docs/experiment.template.json](docs/experiment.template.json) | 实验记录模板 |
+| [AGENTS.md](AGENTS.md) | Agent instructions, execution order, and reporting requirements |
+| [docs/PLATFORM_ADAPTER.md](docs/PLATFORM_ADAPTER.md) | Adapter interfaces, coordinate frames, units, and integration checks |
+| [docs/DEVELOPMENT_AND_TESTING.md](docs/DEVELOPMENT_AND_TESTING.md) | Development, first-success freezing, and independent testing |
+| [docs/WORKFLOW.md](docs/WORKFLOW.md) | Calibration, observation, action, and experiment examples |
+| [docs/TEST_BATCHES.md](docs/TEST_BATCHES.md) | Declaring and running new formal layouts with an existing first success |
+| [docs/DUAL_ARM_WORKFLOW.md](docs/DUAL_ARM_WORKFLOW.md) | Dual-arm fixture and assembly template |
+| [docs/experiment.template.json](docs/experiment.template.json) | Experiment record template |
 
-开发任务前请确认已在空载场景完成标定，并在正式测试前冻结执行代码、记录批次条件。每个回合写入独立目录，动作、观测和图像证据一并保留，统计与失败原因都可回溯。
+Finish unloaded calibration before task development. Before formal testing, freeze the execution code and declare the batch conditions. Store each episode in its own directory with actions, observations, and image evidence so that counts and failure causes can be traced to the original record.

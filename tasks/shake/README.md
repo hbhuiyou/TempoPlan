@@ -1,36 +1,34 @@
 # LabUtopia Level-1 Shake
 
-在 Isaac Sim 中使用 Franka Panda 抓取并摇动烧杯，再保持稳定。每次复现使用独立实验目录，以该目录中的 `REPORT.md`、`summary.json` 及逐回合证据为准。
+Use a Franka Panda in Isaac Sim to grasp and shake a beaker, then hold it stable. Reproduce the task in a dedicated experiment directory and use its `REPORT.md`, `summary.json`, and per-episode evidence.
 
-## 实验条件
+## Experiment conditions
 
-| 项目 | 设置 |
+| Item | Setting |
 |---|---|
-| 仿真任务 | LabUtopia `206ad8b` 的 `level1_shake`，Franka Panda，Isaac Sim 5.1 |
-| 开发布局 | `dev_00`，种子 121 |
-| 预登记正式布局 | `test_00` 至 `test_29`，由根种子 42 派生 30 个唯一场景种子 |
-| 单回合时限 | 原生 `ShakeTask.step()` 显式使用 2,000 步。以现场物理步长换算。YAML 另声明 1,000 步，原生实现对本任务覆盖该值。 |
-| 评分 | 原生 Shake 判据、现场 RGB-D 持物审核、原时限与无动作错误 |
-| 重试 | 每回合最多 1 次闭爪，正式基础设施重试上限为 0 |
-| 控制 | Base TCP / 夹爪动作，目标与摇动方向由当轮测量计算 |
-| 模型与数据 | 本地 RGB-D 几何策略，未加载模型权重或数据集 |
-| 审核来源 | 同一方案的图像审核，标为 `self_reviewed` |
-| 参考策略 | `frozen_reference`，预登记初始案例列表为空 |
+| Simulation task | LabUtopia `206ad8b`, `level1_shake`, Franka Panda, Isaac Sim 5.1 |
+| Development layout | `dev_00`, seed 121 |
+| Preregistered formal layouts | `test_00` through `test_29`, with 30 distinct scene seeds derived from root seed 42 |
+| Episode deadline | Native `ShakeTask.step()` uses 2,000 steps. Convert using the live physics period. This overrides the YAML's 1,000 steps. |
+| Scoring | Native Shake criteria, current RGB-D verification of the grasp, original deadline, and successful actions |
+| Retries | At most one gripper close per episode and zero infrastructure retries in formal testing |
+| Control | Base TCP and gripper actions. Compute targets and shake directions from current measurements. |
+| Model and data | Local RGB-D geometric policy without model weights or datasets |
+| Review source | Visual review by the same policy, recorded as `self_reviewed` |
+| References | `frozen_reference` with an empty preregistered reference set |
 
-## 复跑入口（复现者自己的实验）
+## Reproduce the task in a new experiment
 
-当前策略使用 [公共 TCP 恢复流程](../../docs/WORKFLOW.md#观察执行和反馈)。轨迹偏差、终点超差、收敛窗口耗尽或保持漂移时，停止当前动作并重新观测。接近和抓取用新图定位，持杯阶段先审图确认夹持，再单独恢复动作。恢复和后续步骤共用原回合时限。
+The policy uses the [shared TCP recovery flow](../../docs/WORKFLOW.md#observation-execution-and-feedback). On path or endpoint error, an exhausted settling window, or hold drift, stop the current action and observe again. Localize from fresh images for approach and grasp. While holding the beaker, inspect the grasp before recovering that action. Recovery and later steps share the original deadline.
 
-策略支持修正粗接近、下降、抬升、摇动和回位阶段的稳定 TCP 终点超差。抓取前用新俯视 RGB-D 重定位烧杯，持杯后用新图确认抓持并按原定摇动幅度和回位锚点继续。已执行的闭爪保留，按新观测恢复未完成的动作。使用独立标定和开发首胜进入正式测试。
+The policy can correct a stable TCP endpoint error during coarse approach, descent, lift, shake, or return. Before grasping, relocalize the beaker in current top-view RGB-D. After grasping, check the grip in a fresh image and retain the original shake amplitude and return anchor. Preserve completed closes and recover only unfinished actions. Use an independent calibration and development success for formal tests.
 
-本任务只依赖仓库内已提交的代码与预登记文件：
+- The [task implementation](.) defines the experiment, criteria, budget, and perception. The [Shake adapter](../../platform_adapter/shake.py) calls native `ShakeTaskController` criteria.
+- The [preregistration](experiment.plan.json) records root seed 42, SHA-256 seed derivation, freeze scope, budget, and review source.
 
-- [任务实现](.)包含实验流程、判据、预算和视觉处理。[Shake 适配器](../../platform_adapter/shake.py) 调用原生 `ShakeTaskController` 判据。
-- [预登记文件](experiment.plan.json)：根种子 42、子种子 SHA-256 派生规则、冻结范围、预算与审核来源。
+Use separate output directories, keep failed attempts, and repeat development until success:
 
-复跑步骤（每一步写进自己的目录，开发回合数不限，失败回合保留）：
-
-```bash
+~~~bash
 python -m tasks.shake.run calibrate --output results/<your_exp>/calibration
 python -m tasks.shake.run development \
   --experiment results/<your_exp>/experiment \
@@ -42,18 +40,18 @@ python -m tasks.shake.run test \
   --qualification results/<your_exp>/calibration/qualification/qualification.json \
   --tool results/<your_exp>/calibration/tool.json \
   --layout test_00 --output results/<your_exp>/test_00
-```
+~~~
 
-`test` 要求该实验目录已有首次完整成功并生成 `freeze.json`，没有就先跑 `development`；每个布局单独一个 `--output` 目录，已存在的目录不能复用。标定与开发不计入正式测试分母。
+`test` requires a complete first success and `freeze.json` in that experiment directory. Use a new `--output` for each layout. Calibration and development are excluded from formal test counts.
 
-## 论文实验设置核对
+## Experimental setup in the paper
 
-根据本地论文 `LabUtopia.pdf`：LabBench 使用 Franka Emika Panda 进行操作任务；物体在约 15 cm × 15 cm 区域内随机布置，并受物体尺寸和工作空间约束。任务完成后，状态还须在目标容差内连续保持 2 秒；总体指标为成功率。Shake 原子任务要求完成三次左右摇动、回到初始位置并稳定；Shake Beaker 复合任务还要求先抓取并抬升超过 20 cm。当前实现连接的是 Level-1 Shake 原子任务，判定仍以平台原生评估器为准。
+The local `LabUtopia.pdf` describes LabBench manipulation with a Franka Emika Panda. Objects are randomized over roughly 15 cm × 15 cm subject to object size and workspace constraints. The state must remain within goal tolerance for two consecutive seconds, and success rate is the aggregate metric. The atomic Shake task calls for three left-right shakes before returning to the initial position and settling. The composite Shake Beaker task also requires first grasping and lifting above 20 cm. This implementation connects Level-1 atomic Shake and scores it using the native evaluator.
 
-论文未明确给出 Shake 评估种子和每个模型的测试轮数。本仓库的根种子和布局数以[预登记文件](experiment.plan.json)为准。
+The paper does not specify Shake evaluation seeds or the number of episodes per model. This repository uses the root seed and layout count from the [preregistration](experiment.plan.json).
 
-### 原生实现与论文判据差异
+### Native implementation and paper criteria
 
-LabUtopia 的 `config/level1_shake.yaml` 将烧杯位置范围设为 x=`[0.19, 0.34]`、y=`[-0.075, 0.075]`，即 15 cm × 15 cm。`tasks/shake_task.py` 将任务上限设为 2,000 个物理步，按 60 Hz 换算约为 33.33 仿真秒。
+`config/level1_shake.yaml` places the beaker at x=`[0.19, 0.34]` and y=`[-0.075, 0.075]`, a 15 cm × 15 cm area. `tasks/shake_task.py` caps the task at 2,000 physics steps, or about 33.33 simulation seconds at 60 Hz.
 
-论文的 Level-1 Shake 描述三次完整左右摇动并回到起始位置，通用评估协议要求最终状态连续稳定 2 秒。平台原生 `ShakeTaskController.is_success()` 按 5 次位移事件计数，每次至少 5 cm，并要求连续 60 个稳定样本。适配器使用这一原生判据，集成评分还核验动作反馈、视觉审核和原任务时限。
+The paper describes three complete left-right shakes, a return to the initial position, and two seconds of continuous stability. Native `ShakeTaskController.is_success()` counts five displacement events of at least 5 cm and requires 60 consecutive stable samples. The adapter uses the native condition and additionally checks action feedback, visual review, and the original deadline.
