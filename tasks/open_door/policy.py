@@ -5,6 +5,7 @@ from pathlib import Path
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from robot_base.agent_channel import AgentPolicy, exchange_files
 from robot_base.experiment import VisualReview
 from robot_base.geometry import quaternion
 from robot_base.io import json_default
@@ -14,12 +15,23 @@ from tasks.open_door.protocol import SPEC, VIEWS
 from tasks.open_door.vision import locate_closed_door, panel_angle
 
 
-class OpenDoorPolicy:
+class OpenDoorPolicy(AgentPolicy):
     def __init__(self, reference=None):
+        super().__init__(self._exchange, VIEWS)
         self.reference = reference
         self.initial = None
         self.door = None
         self.released = False
+        self.capabilities = None
+        self.previous_feedback = None
+        self.decision_index = 0
+
+    @staticmethod
+    def _exchange(name, request):
+        image = request["observation"]["cameras"][VIEWS[1]]["rgb"]
+        directory = Path(image).parent / "agent"
+        directory.mkdir(exist_ok=True)
+        return exchange_files(directory, name, request, timeout_s=300.)
 
     @staticmethod
     def _note(observation, decision, **values):
@@ -30,14 +42,45 @@ class OpenDoorPolicy:
                                      "sim_time_s": observation["sim_time_s"],
                                      "decision": decision, **values}, default=json_default) + "\n")
 
-    def _motion(self, session, observation, plan):
+    def _act(self, session, observation, proposal, stage):
+        reply = self._reply(
+            f"decision_{self.decision_index:03d}", observation,
+            stage=stage, capabilities=self.capabilities, reference=self.reference,
+            previous_feedback=self.previous_feedback, proposed_action=vars(proposal),
+        )
+        self.decision_index += 1
+        actions = reply.get("actions")
+        if reply.get("finish") is True and not actions:
+            self._note(observation, "agent_stop", stage=stage, reason=reply["reason"],
+                       viewed_images=reply["viewed_images"])
+            return {"success": False, "status": "agent_stop"}
+        if not isinstance(actions, list) or len(actions) != 1 or not isinstance(actions[0], dict):
+            raise ValueError("Open Door requires one action or a finish decision")
+        selected = actions[0]
+        parameters = selected.get("parameters")
+        if (selected.get("name") != proposal.name or not isinstance(parameters, dict)
+                or parameters.keys() != proposal.parameters.keys()):
+            raise ValueError("Select the proposed stage's action and supply its parameters")
+        if parameters.get("motion_context") != proposal.parameters.get("motion_context"):
+            raise ValueError("Preserve the task stage's motion context")
+        self._note(observation, "agent_action", stage=stage, action=selected,
+                   reason=reply["reason"], viewed_images=reply["viewed_images"])
+        feedback = session.execute(Action(proposal.name, parameters),
+                                   measurement_id=observation["measurement_id"])
+        self.previous_feedback = {
+            key: feedback[key] for key in
+            ("action", "status", "success", "stop_reason", "end_tcp_pose")
+        }
+        return feedback
+
+    def _motion(self, session, observation, stage, plan):
         for retry in range(1 + SPEC["policy_config"]["max_recoveries_per_action"]):
             try:
                 action = plan(observation)
             except ValueError as exc:
                 self._note(observation, "motion_target_unavailable", reason=str(exc))
                 return False
-            feedback = session.execute(action, measurement_id=observation["measurement_id"])
+            feedback = self._act(session, observation, action, stage)
             if feedback["success"] or feedback["status"] not in TCP_RETRY_STATUSES:
                 return feedback["success"]
             if retry < SPEC["policy_config"]["max_recoveries_per_action"]:
@@ -79,6 +122,7 @@ class OpenDoorPolicy:
 
     def __call__(self, session):
         supported = session.capabilities()
+        self.capabilities = supported
         required = {"move_tcp_pose", "open_gripper", "close_gripper", "hold"}
         if not required.issubset(supported["actions"]):
             raise ValueError("Open Door requires Cartesian motion and a qualified gripper")
@@ -92,26 +136,29 @@ class OpenDoorPolicy:
             self._note(self.initial, "handle_unavailable", reason=str(exc))
             return
 
-        opened = session.execute(Action("open_gripper", {}), measurement_id=self.initial["measurement_id"])
+        opened = self._act(session, self.initial, Action("open_gripper", {}), "open_for_approach")
         if not opened["success"]:
             return
 
         grip = self.door.geometry.grip_inset_m
         for attempt in range(SPEC["policy_config"]["max_grasp_attempts"]):
             observed = session.observe(VIEWS)
-            if not self._motion(session, observed, lambda obs: self._approach(obs, -.070, .22)):
+            if not self._motion(session, observed, "approach_handle",
+                                lambda obs: self._approach(obs, -.070, .22)):
                 return
             observed = session.observe(VIEWS)
             inset = grip + .007 * attempt
-            if not self._motion(session, observed, lambda obs: self._approach(obs, inset, .095)):
+            if not self._motion(session, observed, "align_grasp",
+                                lambda obs: self._approach(obs, inset, .095)):
                 return
             observed = session.observe(VIEWS)
-            close = session.execute(Action("close_gripper", {}), measurement_id=observed["measurement_id"])
+            close = self._act(session, observed, Action("close_gripper", {}), "grasp_handle")
             if not close["success"]:
                 return
             start = np.array(observed["tcp_pose"]["position_world_m"])
             observed = session.observe(VIEWS)
-            if not self._motion(session, observed, lambda obs: self._pull(obs, start, 8., 8.)):
+            if not self._motion(session, observed, "verify_grasp",
+                                lambda obs: self._pull(obs, start, 8., 8.)):
                 return
             observed = session.observe(VIEWS)
             try:
@@ -122,7 +169,7 @@ class OpenDoorPolicy:
                        finger_opening=close["details"]["normalized_opening_per_joint"])
             if moved:
                 break
-            opened = session.execute(Action("open_gripper", {}), measurement_id=observed["measurement_id"])
+            opened = self._act(session, observed, Action("open_gripper", {}), "release_for_retry")
             if not opened["success"] or observed["remaining_sim_s"] < 6.:
                 return
         else:
@@ -141,22 +188,23 @@ class OpenDoorPolicy:
                 return
             if angle >= opening_degrees - 1.:
                 break
-            if not self._motion(session, observed, lambda obs: self._pull(obs, start, 10., opening_degrees)):
+            if not self._motion(session, observed, "swing_door",
+                                lambda obs: self._pull(obs, start, 10., opening_degrees)):
                 return
 
         observed = session.observe(VIEWS)
-        release = session.execute(Action("open_gripper", {}), measurement_id=observed["measurement_id"])
+        release = self._act(session, observed, Action("open_gripper", {}), "release_handle")
         if not release["success"]:
             return
         self.released = True
         observed = session.observe(VIEWS)
         # Anchor the retreat on the release pose so recovery keeps its destination.
         release_pose = observed["tcp_pose"]
-        if not self._motion(session, observed,
+        if not self._motion(session, observed, "withdraw",
                             lambda obs: self._retreat({**obs, "tcp_pose": release_pose})):
             return
         observed = session.observe(VIEWS)
-        self._motion(session, observed, lambda _: Action("hold", {"seconds": .85}))
+        self._motion(session, observed, "stabilize", lambda _: Action("hold", {"seconds": .85}))
 
     def review(self, observe):
         final = observe(VIEWS)
@@ -177,4 +225,13 @@ class OpenDoorPolicy:
                     verdict = SPEC["required_verdict"]
             except ValueError as exc:
                 self._note(final, "final_vision_unavailable", reason=str(exc))
-        return VisualReview(verdict, evidence, "self_reviewed")
+        reply = self._reply("review", final, initial_images=evidence[:-len(VIEWS)],
+                            geometric_verdict=verdict, previous_feedback=self.previous_feedback)
+        proposed = reply.get("verdict")
+        if proposed not in (SPEC["required_verdict"], "door_or_tool_clearance_unverified"):
+            raise ValueError("Provide an explicit Open Door visual verdict")
+        if proposed != SPEC["required_verdict"]:
+            verdict = proposed
+        self._note(final, "agent_review", verdict=verdict, reason=reply["reason"],
+                   viewed_images=reply["viewed_images"])
+        return VisualReview(verdict, evidence, self.review_source)
