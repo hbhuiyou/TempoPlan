@@ -1,68 +1,118 @@
-# Coding Agent Base
+# TempoPlan
 
-A baseline for building robot simulation tasks. Models use public interfaces to observe the scene, command robotic arms, and check feedback. `robot_base/` provides TCP control, RGB-D localization, action composition, calibration checks, and the workflow from development through frozen evaluation. Platform branches contain the SDK integration, scenes, cameras, and task evaluators.
+### A reusable foundation for observation-driven robot simulation and evaluation
 
-## Quick start
+TempoPlan provides shared interfaces for building robot simulation tasks with AI coding agents. An agent observes the scene, selects actions using current measurements, and checks action feedback and task evidence. The Base branch brings together TCP control, RGB-D localization, calibration, experiment records, and evaluation; simulator-specific integrations belong in platform branches.
 
-Use Python 3.10 or later. From the project root, run:
+## Platform Overview
 
-~~~bash
+The workflow connects four stages:
+
+1. **Integrate and calibrate** a simulator, robot, tool, and cameras.
+2. **Observe and act** using measured robot state and synchronized images.
+3. **Develop and freeze** the execution inputs after the first complete success.
+4. **Evaluate and review** on declared test layouts, retaining the evidence for each episode.
+
+The model or task policy chooses targets, waypoints, speeds, and action order from current observations. The platform adapter translates these commands and enforces the simulator's motion limits and protections. The task evaluator checks success using the task's own criteria.
+
+## Repository Structure
+
+```text
+TempoPlan/
+├── robot_base/          # Shared control, perception, sessions, and experiment tools
+├── platform_adapter/    # Starting point for simulator-specific integration
+├── tasks/               # Starting point for platform-specific tasks
+├── formal_testing/      # Formal batch evaluation helpers
+├── examples/            # Minimal mock task and dual-arm example
+├── tests/               # Unit tests using mock adapters and synthetic data
+├── docs/                # Integration, workflow, and testing guides
+├── AGENTS.md            # Instructions for coding agents
+└── requirements.txt     # Base Python dependencies
+```
+
+The Base branch is a framework and template. Concrete simulator SDK integrations, scenes, and task evaluators are developed on platform branches.
+
+## Highlights
+
+- **Observation-driven actions:** pair each action or plan with a current observation and its measurement ID.
+- **TCP and gripper control:** command tool poses, translations, rotations, holds, and gripper actions through public interfaces.
+- **RGB-D localization:** derive targets from inspected images and matching depth and camera calibration.
+- **Single- and dual-arm workflows:** compose actions against shared interfaces and synchronized scene observations.
+- **Calibration and feedback:** record unloaded probes, measured endpoints, stop reasons, and recovery actions.
+- **Traceable evaluation:** preserve episode evidence, first-success records, frozen execution inputs, summaries, and reports.
+
+## Getting Started
+
+### Requirements and installation
+
+Use Python 3.10 or later. From the repository root, install the Base dependencies and run the unit tests:
+
+```bash
 python -m pip install -r requirements.txt
 python -m unittest discover -s tests -v
-~~~
+```
 
-The unit tests exercise the interfaces with mock adapters and synthetic sensor data. To integrate a new simulator, branch from `Base` and implement its adapter, cameras, and scenes:
+These tests use mock adapters and synthetic sensor data. A real simulator integration requires its own SDK, assets, environment, and calibration.
 
-~~~bash
-git switch -c Base-Platform Base
-~~~
+### Run the minimal example
 
-Shared code lives in [robot_base/](robot_base/). Implement the [adapter protocol](robot_base/adapter.py), follow the [platform adapter guide](docs/PLATFORM_ADAPTER.md), and see the [workflow examples](docs/WORKFLOW.md) for observations, actions, and evaluation.
+Use a new or empty output directory:
 
-### Verify the template in an empty directory
-
-~~~bash
+```bash
 python -m examples.minimal_task demo --directory results/my_first_run
-~~~
+```
 
-The local mock example runs integration checks, unloaded calibration, development, and tests on two independent layouts. It writes observations, action logs, `freeze.json`, `run/summary.json`, and `run/REPORT.md` to a new directory. Use the [minimal task example](examples/minimal_task.py) as a starting point and substitute your platform adapter, policy, and evaluator. Use a dedicated experiment directory and evidence from your actual run. The example uses synthetic RGB-D data and ideal position tracking. Validate your simulator separately.
+The mock example runs integration checks, unloaded calibration, development, and testing on two independent layouts. It writes observations, action logs, `freeze.json`, `run/summary.json`, and `run/REPORT.md`. The example uses synthetic RGB-D data and ideal position tracking; validate each simulator separately. See [examples/minimal_task.py](examples/minimal_task.py) and the [workflow guide](docs/WORKFLOW.md).
 
-## Usage
+## Integrating a Simulator
 
-Development, recovery, tuning, and formal testing use the platform's original per-episode deadline. If visual inspection shows the object was missed after closing the gripper, use a fresh observation and retry within the remaining time. Public sessions support TCP recovery throughout the task. When the controller stops an action, use a fresh observation to submit a single recovery action. TCP recovery, grasp retries, and final verification share the same deadline. A timeout counts as a failure.
+Create a platform branch from `Base`, then implement the [adapter protocol](robot_base/adapter.py), scene, cameras, tool calibration, and task evaluator for the chosen simulator:
 
-1. Implement the adapter, tool calibration, and camera configuration on the platform branch. Verify that unloaded motions execute and settle.
-2. Give the task to an AI coding agent. Ask it to read `AGENTS.md` and follow the experiment template for development, freezing, and independent testing.
-3. Check the recorded development episode count and timing, successful and total formal tests, and main failure causes. Anything that was never run should be **Not measured**.
+```bash
+git switch -c Base-Platform Base
+```
 
-Example prompt for developing a task with this template:
+Before task actions, verify coordinate frames, units, joint capabilities, tool calibration, the scene, and unloaded motion. Read the [platform adapter guide](docs/PLATFORM_ADAPTER.md) for interfaces and integration checks, and the [dual-arm workflow](docs/DUAL_ARM_WORKFLOW.md) for two-arm scenes.
 
-~~~text
+## Task Development and Evaluation
+
+1. Declare the original episode deadline, layout groups, success criteria, retry limit, and output directory using the [experiment template](docs/experiment.template.json). Give each episode a separate directory.
+2. Develop in simulation using current images and matching measurements. Check action success, measured endpoint, and stop reason. After grasping, lift and inspect; after placing, verify release, withdrawal, and stability.
+3. Obtain a complete development success within the original deadline and freeze the execution inputs. If the required success record is missing, follow the choice and approval procedure in [AGENTS.md](AGENTS.md) before running development or testing.
+4. Declare formal test layouts and feedback mode in advance. Verify the first-success evidence before testing, evaluate each episode against the original criteria, and retain decisions, reflections, failures, and visual evidence.
+5. Report development episodes and wall time, task simulation time, formal test wall time, and calibration separately. Mark work that was not run as **Not measured**; generate `REPORT.md` alongside `summary.json`.
+
+Development, retries, recovery, and final verification share the platform's original per-episode deadline. A timeout counts as a failure. After a retry-required controller stop, obtain a fresh observation and follow the recovery procedure in [AGENTS.md](AGENTS.md).
+
+For a detailed protocol, including the 90/10 decision priority and per-episode reflection, see [Development and Testing](docs/DEVELOPMENT_AND_TESTING.md). For additional batches using a verified first success, see [Test Batches](docs/TEST_BATCHES.md).
+
+### Example agent prompt
+
+```text
 Read the project's AGENTS.md. Use its guidelines and experiment template to develop and test [task] in [simulator]. Write the code in this project.
 
 Reuse the Base observation, arm control, and evaluation interfaces wherever possible. Implement any necessary platform integration. Decide the actions, targets, and order from current observations. Achieve the first complete success within the deadline on a development layout, then freeze the execution inputs and test on independent layouts under the original task deadline.
 
 Run the task and record development episodes and time to first success, successful and total formal tests, and the main failure causes. Mark work that was never run as Not measured.
-~~~
+```
 
-Replace `[simulator]` and `[task]` before sending. After development and freezing, start a separate conversation for formal testing:
-
-~~~text
-Follow AGENTS.md and run formal tests for [task] on [test layouts] in [experiment directory]. Report the results using the project protocol.
-~~~
-
-Fill in the experiment directory, task, and layouts, then verify the first-success record as described in `AGENTS.md` before testing. Documentation-only edits can reuse the existing first success.
+Replace the placeholders with your task and simulator. Follow the first-success requirement and experiment conditions in [AGENTS.md](AGENTS.md).
 
 ## Documentation
 
-| File | Purpose |
-|---|---|
-| [AGENTS.md](AGENTS.md) | Agent instructions, execution order, and reporting requirements |
-| [docs/PLATFORM_ADAPTER.md](docs/PLATFORM_ADAPTER.md) | Adapter interfaces, coordinate frames, units, and integration checks |
-| [docs/DEVELOPMENT_AND_TESTING.md](docs/DEVELOPMENT_AND_TESTING.md) | Development, first-success freezing, and independent testing |
-| [docs/WORKFLOW.md](docs/WORKFLOW.md) | Calibration, observation, action, and experiment examples |
-| [docs/TEST_BATCHES.md](docs/TEST_BATCHES.md) | Declaring and running new formal layouts with an existing first success |
-| [docs/DUAL_ARM_WORKFLOW.md](docs/DUAL_ARM_WORKFLOW.md) | Dual-arm fixture and assembly template |
-| [docs/experiment.template.json](docs/experiment.template.json) | Experiment record template |
+| Guide | Contents |
+| --- | --- |
+| [AGENTS.md](AGENTS.md) | Agent instructions and experiment requirements |
+| [Platform Adapter](docs/PLATFORM_ADAPTER.md) | Frames, units, interfaces, and integration checks |
+| [Development and Testing](docs/DEVELOPMENT_AND_TESTING.md) | First success, freezing, evaluation, and reporting |
+| [Workflow Examples](docs/WORKFLOW.md) | Calibration, observations, actions, and experiment examples |
+| [Test Batches](docs/TEST_BATCHES.md) | Additional test layouts with frozen evidence |
+| [Dual-Arm Workflow](docs/DUAL_ARM_WORKFLOW.md) | Dual-arm fixture and assembly template |
+| [Experiment Template](docs/experiment.template.json) | Experiment declaration fields |
 
-Finish unloaded calibration before task development. Before formal testing, freeze the execution code and declare the batch conditions. Store each episode in its own directory with actions, observations, and image evidence so that counts and failure causes can be traced to the original record.
+## Limitations
+
+- Base provides shared interfaces and a mock example; it does not by itself install or validate a simulator.
+- Mock tests and ideal tracking do not establish physical task success or performance on a simulator.
+- Evaluation results depend on the task, platform, calibration, declared layouts, and original deadline. Do not treat results from another branch or batch as a substitute for a task's own formal tests.
+- This project workflow is for simulation; validate platform protections and task-specific behavior before use in a new scene.
