@@ -54,6 +54,30 @@ The Base branch is a framework and template. Concrete simulator SDK integrations
 - **Calibration and feedback:** record unloaded probes, measured endpoints, stop reasons, and recovery actions.
 - **Traceable evaluation:** preserve episode evidence, first-success records, frozen execution inputs, summaries, and reports.
 
+## Benchmark Tasks
+
+### Example Videos
+
+The previews below are excerpts from the supplied simulation replays. Click a preview to open its individual MP4. The videos illustrate task behavior; they do not replace first-success or formal evaluation evidence.
+
+#### AutoBio
+
+| [![Thermal cycler opening](docs/media/autobio-thermal-cycler.gif)](docs/media/autobio-thermal-cycler.mp4)<br>**Thermal cycler opening** | [![Centrifuge tube transfer](docs/media/autobio-tube-transfer.gif)](docs/media/autobio-tube-transfer.mp4)<br>**Centrifuge tube transfer** | [![Dual-arm tube cap tightening](docs/media/autobio-cap-tightening.gif)](docs/media/autobio-cap-tightening.mp4)<br>**Dual-arm tube cap tightening** |
+| :---: | :---: | :---: |
+
+#### LabUtopia
+
+| [![Shake](docs/media/labutopia-shake.gif)](docs/media/labutopia-shake.mp4)<br>**Shake** | [![Pour Liquid](docs/media/labutopia-pour-liquid.gif)](docs/media/labutopia-pour-liquid.mp4)<br>**Pour Liquid** | [![Open Door](docs/media/labutopia-open-door.gif)](docs/media/labutopia-open-door.mp4)<br>**Open Door** |
+| :---: | :---: | :---: |
+
+#### Pipette
+
+| [![Pick up a tube](docs/media/pipette-pick-up-tube.gif)](docs/media/pipette-pick-up-tube.mp4)<br>**Pick up a tube** | [![Pick up and transfer a pipette](docs/media/pipette-transfer-pipette.gif)](docs/media/pipette-transfer-pipette.mp4)<br>**Pick up and transfer a pipette** | [![Close the centrifuge lid](docs/media/pipette-close-centrifuge.gif)](docs/media/pipette-close-centrifuge.mp4)<br>**Close the centrifuge lid** |
+| :---: | :---: | :---: |
+
+| [![Remove a Petri dish](docs/media/pipette-remove-petri-dish.gif)](docs/media/pipette-remove-petri-dish.mp4)<br>**Remove a Petri dish** | [![Place a tube on the balance](docs/media/pipette-place-tube-balance.gif)](docs/media/pipette-place-tube-balance.mp4)<br>**Place a tube on the balance** |  |
+| :---: | :---: | :---: |
+
 ## Getting Started
 
 ### Requirements and installation
