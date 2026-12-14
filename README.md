@@ -1,5 +1,13 @@
 # Pipette Code-as-Policy
 
+> **Reproduction status:** This branch does not include a task-specific first-success archive. A simulator installation and a valid first-success record are required before formal task testing. If the record is missing, follow the choice procedure in [AGENTS.md](AGENTS.md) before starting development or testing. Preserve calibration, action logs, visual evidence, `freeze.json`, `summary.json`, and `REPORT.md` in the experiment directory. Results not actually run are **Not measured**.
+
+## Reproduction prerequisites
+
+The five task workflows depend on the external [Pipette project](https://github.com/hbhuiyou/Pipette), its simulator assets, Isaac Sim and Isaac Lab. Install and validate those components separately; this branch's `requirements.txt` is not a complete simulator environment. The [agent guide](docs/agent_benchmark/START_HERE.md) additionally identifies Pillow for CPU-side Python. The repository does not pin every external dependency and asset revision: record the exact simulator, asset, SDK and model versions used for a reproduction.
+
+The commands below describe the released workflow; the repository does not include a verified first-success record for any of the five tasks. If one is missing, follow [AGENTS.md](AGENTS.md) and obtain the reproducer's explicit choice before starting task development or testing. Each task needs its own eligible first success, original deadline, action feedback and visual evidence. Consult [task entry points](tasks/README.md) and the [evaluation protocol](docs/agent_benchmark/EVALUATION.md) for backend-specific instructions.
+
 This project provides robot control modules, task recipes, configuration, tests, and an Agent workflow for Isaac Sim. Reproduce the released code by preparing a study and developing each task to its first complete success before testing. Each Coding Agent generates its own observations, calibration, development experience, failure analysis, and results.
 
 The scripts use the external Pipette simulator with Linux paths. The default simulator directory is `/root/Pipette` and Isaac Python is `/isaac-sim/python.sh`. Configure them and the dependencies for your environment.
