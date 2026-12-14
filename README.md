@@ -1,5 +1,19 @@
 # Coding Agent Base
 
+> **Reproduction status:** This branch does not include a task-specific first-success archive. A simulator installation and a valid first-success record are required before formal task testing. If the record is missing, follow the choice procedure in [AGENTS.md](AGENTS.md) before starting development or testing. Preserve calibration, action logs, visual evidence, `freeze.json`, `summary.json`, and `REPORT.md` in the experiment directory. Results not actually run are **Not measured**.
+
+## LabUtopia reproduction prerequisites
+
+This branch integrates Level-1 Shake, Level-2 Pour Liquid and Level-3 Open Door with the external [LabUtopia simulator](https://github.com/Rui-li023/LabUtopia), Isaac Sim and scene assets. `requirements.txt` provides only Base Python dependencies; it does not install or configure the simulator. The Shake guide identifies LabUtopia revision `206ad8b` and Isaac Sim 5.1; verify that the installed simulator, SDK, assets and task evaluator match each task before running. The Open Door guide uses `/root/LabUtopia` and `/root/isaacsim/python.sh` by default; see its environment-variable instructions.
+
+| Task | Task guide |
+| --- | --- |
+| Shake | [Instructions and conditions](tasks/shake/README.md) |
+| Pour Liquid | [Instructions and conditions](tasks/pour_liquid/README.md) |
+| Open Door | [Instructions and conditions](tasks/open_door/README.md) |
+
+The tracked Open Door files in this branch include both `agent_run.py` and the deterministic `policy.py` / `run.py` path. They have different policy identities and cannot share a first-success record merely because they address the same task. Select the desired entry point and use its own experiment and frozen evidence. The task guides describe development and test commands; follow [AGENTS.md](AGENTS.md) when no verified first success is available.
+
 A baseline for building robot simulation tasks. Models use public interfaces to observe the scene, command robotic arms, and check feedback. `robot_base/` provides TCP control, RGB-D localization, action composition, calibration checks, and the workflow from development through frozen evaluation. Platform branches contain the SDK integration, scenes, cameras, and task evaluators.
 
 ## Quick start
@@ -33,7 +47,7 @@ Development, recovery, tuning, and formal testing use the platform's original pe
 
 All tasks use the same TCP recovery workflow. Path error, endpoint error, an exhausted settling window, or hold drift pauses the current plan. The policy uses a fresh observation to recover within the remaining time before it resumes unfinished steps.
 
-This branch provides [LabUtopia Level-1 Shake](tasks/shake/README.md#reproduce-the-task-in-a-new-experiment) and [Level-2 Pour Liquid](tasks/pour_liquid/README.md#reproduce-the-task-in-a-new-experiment). Their guides give the commands for separate calibration and experiment directories. Formal testing requires the experiment's own verified first success. Each task uses its native evaluator and original deadline. Each formal layout is scored once. The task ledger is `REPORT.md` in the experiment directory. Pour Liquid also retains the native evaluator's `native_summary.json`.
+This branch provides [LabUtopia Level-1 Shake](tasks/shake/README.md#reproduce-the-task-in-a-new-experiment), [Level-2 Pour Liquid](tasks/pour_liquid/README.md#reproduce-the-task-in-a-new-experiment), and [Level-3 Open Door](tasks/open_door/README.md). Their guides give the commands for separate calibration and experiment directories. Formal testing requires the experiment's own verified first success. Each task uses its native evaluator and original deadline. Each formal layout is scored once. The task ledger is `REPORT.md` in the experiment directory. Pour Liquid also retains the native evaluator's `native_summary.json`.
 
 Task policies, entry points, and reproduction guides are in `tasks/`. The [platform adapters](platform_adapter/) include [`ShakePlatform`](platform_adapter/shake.py), which connects the Isaac Sim scene, Franka controls, and RGB-D observations, and [`PourPlatform`](platform_adapter/pour_liquid.py), which extends it with the Pour Liquid scene and native evaluator.
 
