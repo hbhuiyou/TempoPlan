@@ -1,5 +1,19 @@
 # Coding Agent Base
 
+> **Reproduction status:** This branch does not include a task-specific first-success archive. A simulator installation and a valid first-success record are required before formal task testing. If the record is missing, follow the choice procedure in [AGENTS.md](AGENTS.md) before starting development or testing. Preserve calibration, action logs, visual evidence, `freeze.json`, `summary.json`, and `REPORT.md` in the experiment directory. Results not actually run are **Not measured**.
+
+## AutoBio reproduction prerequisites
+
+This branch integrates thermal cycler opening, centrifuge tube transfer, and dual-arm cap tightening. It requires the external [AutoBio simulator](https://github.com/autobio-bench/AutoBio) and its assets and dependencies, including MuJoCo; the repository's `requirements.txt` covers only Base dependencies. The adapter expects `/root/AutoBio/autobio`; check the actual adapter before changing installation paths. The required AutoBio revision and a complete locked environment are not specified here, so record the versions and validate the scenes and original deadlines before an experiment.
+
+| Task | Original per-episode deadline | Instructions |
+| --- | --- | --- |
+| Thermal cycler opening | 22.5 simulation seconds | [Prompt](tasks/thermal_open/PROMPT.md) |
+| Centrifuge tube transfer | 15 simulation seconds | [Prompt](tasks/transfer_tube/PROMPT.md) |
+| Dual-arm cap tightening | 45 simulation seconds | [Prompt](tasks/screw_tighten/PROMPT.md) |
+
+Read the [AutoBio guide](docs/AUTOBIO.md) and [AGENTS.md](AGENTS.md) before using the command examples. The guide's test commands require a verified first success for the same experiment; they do not provide one. Development, recovery and final checks share the original deadline.
+
 A baseline for building robot simulation tasks. Models use public interfaces to observe the scene, command robotic arms, and check feedback. `robot_base/` provides TCP control, RGB-D localization, action composition, calibration checks, and the workflow from development through frozen evaluation. Platform branches contain the SDK integration, scenes, cameras, and task evaluators.
 
 ## Quick start
