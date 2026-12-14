@@ -1,5 +1,18 @@
 # TempoPlan
 
+> **Reproduction status:** This branch does not include a task-specific first-success archive. A simulator installation and a valid first-success record are required before formal task testing. If the record is missing, follow the choice procedure in [AGENTS.md](AGENTS.md) before starting development or testing. Preserve calibration, action logs, visual evidence, `freeze.json`, `summary.json`, and `REPORT.md` in the experiment directory. Results not actually run are **Not measured**.
+
+## Branches and scope
+
+| Branch | Contents | External environment |
+| --- | --- | --- |
+| `Base` | Shared interfaces and mock examples | Python and Base dependencies for the mock |
+| [`Base-AutoBio`](https://github.com/hbhuiyou/TempoPlan/tree/Base-AutoBio) | AutoBio simulator adapters and tasks | AutoBio and MuJoCo |
+| [`Base-LabUtopia`](https://github.com/hbhuiyou/TempoPlan/tree/Base-LabUtopia) | LabUtopia task adapters and policies | LabUtopia, Isaac Sim, and its assets |
+| [`Base-Pipette`](https://github.com/hbhuiyou/TempoPlan/tree/Base-Pipette) | Pipette task workflows | Pipette, Isaac Sim / Isaac Lab, and its assets |
+
+The Base mock demonstrates the workflow with synthetic sensors and ideal tracking. Platform dependencies and task evidence are not supplied by installing `requirements.txt`. Consult each branch's README for its actual revision and task instructions.
+
 ### A reusable foundation for observation-driven robot simulation and evaluation
 
 TempoPlan provides shared interfaces for building robot simulation tasks with AI coding agents. An agent observes the scene, selects actions using current measurements, and checks action feedback and task evidence. The Base branch brings together TCP control, RGB-D localization, calibration, experiment records, and evaluation; simulator-specific integrations belong in platform branches.
