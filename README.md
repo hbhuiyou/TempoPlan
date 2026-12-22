@@ -19,6 +19,8 @@ TempoPlan provides shared interfaces for building robot simulation tasks with AI
 
 ## Platform Overview
 
+![TempoPlan overview of simulation platforms, tasks and evaluation](docs/images/tempoplan-overview.png)
+
 The workflow connects four stages:
 
 1. **Integrate and calibrate** a simulator, robot, tool, and cameras.
